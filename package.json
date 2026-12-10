@@ -1,0 +1,31 @@
+{
+  "name": "memento-backend",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Backend del espacio colaborativo para recuerdos",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server.js",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "mongo:up": "migrate-mongo up -f mongo/migrate-mongo-config.js",
+    "mongo:down": "migrate-mongo down -f mongo/migrate-mongo-config.js",
+    "mongo:status": "migrate-mongo status -f mongo/migrate-mongo-config.js"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.10.2",
+    "migrate-mongo": "^14.0.7",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
