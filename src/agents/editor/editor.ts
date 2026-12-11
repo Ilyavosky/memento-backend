@@ -13,7 +13,9 @@ import { setProgress } from "../../orchestrator/queue.js";
 import { runAgent } from "../../orchestrator/run-agent.js";
 import type { AssetRow } from "../../types/db.js";
 
-export const EDITOR_PROMPT_VERSION = "editor-shotstack-v1";
+export const EDITOR_PROMPT_VERSION = "editor-shotstack-v2";
+
+const CLOSING_TEXT = "Hecho con Memento";
 
 const POLL_INTERVAL_MS = 5000;
 const POLL_TIMEOUT_MS = 15 * 60 * 1000;
@@ -38,6 +40,17 @@ async function loadSources(workspaceId: string, moments: PlanMoment[]): Promise<
     .in("id", ids);
   if (error) throw new Error(`No se pudieron leer los medios: ${error.message}`);
   return new Map(((data ?? []) as AssetRow[]).map((asset) => [asset.id, asset]));
+}
+
+async function resolveMusic(): Promise<{ stored: string; submitted: string } | null> {
+  if (env.MUSIC_URL) return { stored: env.MUSIC_URL, submitted: env.MUSIC_URL };
+  if (env.MUSIC_R2_KEY) {
+    return {
+      stored: `r2://${env.MUSIC_R2_KEY}`,
+      submitted: await signedDownloadUrl(env.MUSIC_R2_KEY, RENDER_SOURCE_URL_TTL_SECONDS),
+    };
+  }
+  return null;
 }
 
 export async function runEditor(
@@ -65,17 +78,27 @@ export async function runEditor(
         const asset = sourceFor(mediaId);
         return { kind: asset.kind as "photo" | "video", src: `r2://${asset.r2_key}` };
       };
-      const stored = buildEdit(plan.moments, plan.design as PlanDesign, keyResolver);
+      const music = await resolveMusic();
+      const baseOptions = { title: plan.title, closingText: CLOSING_TEXT, resolution: env.SHOTSTACK_RESOLUTION };
+      const stored = buildEdit(plan.moments, plan.design as PlanDesign, keyResolver, {
+        ...baseOptions,
+        musicSrc: music?.stored,
+      });
 
       const urls = new Map<string, string>();
       for (const mediaId of assets.keys()) {
         const asset = sourceFor(mediaId);
         urls.set(mediaId, await signedDownloadUrl(asset.r2_key as string, RENDER_SOURCE_URL_TTL_SECONDS));
       }
-      const submitted = buildEdit(plan.moments, plan.design as PlanDesign, (mediaId) => {
-        const asset = sourceFor(mediaId);
-        return { kind: asset.kind as "photo" | "video", src: urls.get(mediaId) as string };
-      });
+      const submitted = buildEdit(
+        plan.moments,
+        plan.design as PlanDesign,
+        (mediaId) => {
+          const asset = sourceFor(mediaId);
+          return { kind: asset.kind as "photo" | "video", src: urls.get(mediaId) as string };
+        },
+        { ...baseOptions, musicSrc: music?.submitted },
+      );
 
       const now = new Date();
       const maxDuration = ctx.workspace.settings.maxDurationSeconds ?? DEFAULT_MAX_DURATION_SECONDS;
@@ -90,7 +113,7 @@ export async function runEditor(
         output: {
           format: "mp4",
           orientation: plan.design.orientation,
-          resolution: "hd",
+          resolution: env.SHOTSTACK_RESOLUTION,
           maxDurationSeconds: maxDuration,
         },
         render: { status: "queued", providerRenderId: null, progress: 0, url: null, error: null, finishedAt: null },

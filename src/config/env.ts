@@ -19,6 +19,9 @@ const schema = z.object({
   GEMINI_MODEL: z.string().default("gemini-3.5-flash"),
   SHOTSTACK_API_KEY: z.string().optional(),
   SHOTSTACK_ENV: z.enum(["stage", "v1"]).default("stage"),
+  SHOTSTACK_RESOLUTION: z.enum(["hd", "1080"]).default("hd"),
+  MUSIC_URL: z.string().optional(),
+  MUSIC_R2_KEY: z.string().optional(),
   WORKER_IN_PROCESS: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   WORKER_ID: z.string().default(`worker-${process.pid}`),
 });

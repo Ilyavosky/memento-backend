@@ -6,7 +6,7 @@ import type { JobContext } from "../../orchestrator/context.js";
 import { runAgent } from "../../orchestrator/run-agent.js";
 import type { Orientation } from "../../types/db.js";
 
-export const DESIGNER_PROMPT_VERSION = "designer-v1";
+export const DESIGNER_PROMPT_VERSION = "designer-v2";
 
 export const MIN_SECONDS_PER_MEDIA = 2;
 export const MAX_SECONDS_PER_MEDIA = 8;
@@ -24,13 +24,22 @@ const designSchema = z.object({
 
 type DesignerOutput = z.infer<typeof designSchema>;
 
-const SYSTEM_PROMPT = `You are the Designer agent of a collaborative memory app. You decide the pacing and visual transitions of a short video made from story moments.
+const SYSTEM_PROMPT = `You are the Designer agent of a collaborative memory app. You decide the pacing and visual transitions of a short vertical video made from story moments, like a good editor would.
 Rules:
 - For each moment give durationSeconds and one transition: "fade", "slide", "zoom" or "none".
-- Durations must allow between ${MIN_SECONDS_PER_MEDIA} and ${MAX_SECONDS_PER_MEDIA} seconds per media item in the moment. Slower moments suit emotional content; faster ones suit lively content.
+- Durations must allow between ${MIN_SECONDS_PER_MEDIA} and ${MAX_SECONDS_PER_MEDIA} seconds per media item in the moment. Give enough time to read the narration (about 1 second per 15 characters, plus 1 second) and let emotional or closing moments breathe; keep lively moments shorter.
+- Build rhythm: do not give every moment the same duration or the same transition. Alternate calm and energetic beats.
+- Use "fade" for tender or reflective moments, "zoom" for a highlight or reveal, "slide" for a change of place or time, and "none" only for a deliberate hard cut. Never use the same transition more than two moments in a row.
+- Make the first and the last moments slightly longer than the average.
 - Keep the total duration within the maximum provided.
-- coverMediaId is the id of the best photo or video to use as cover, or null.
+- coverMediaId is the id of the best photo or video to use as the cover of the intro card: pick a bright, sharp photo, preferably with people, and never a dark or blurry one.
 Return only JSON: {"coverMediaId": string|null, "moments": [{"id": string, "durationSeconds": number, "transition": "fade"|"slide"|"zoom"|"none"}]}`;
+
+const READING_CHARS_PER_SECOND = 17;
+
+export function readingSeconds(narration: string): number {
+  return Math.round((narration.trim().length / READING_CHARS_PER_SECOND + 0.8) * 10) / 10;
+}
 
 export function normalizeDesign(
   raw: DesignerOutput | null,
@@ -44,7 +53,7 @@ export function normalizeDesign(
     const min = count * MIN_SECONDS_PER_MEDIA;
     const max = count * MAX_SECONDS_PER_MEDIA;
     const suggested = byId.get(moment.id);
-    const base = suggested?.durationSeconds ?? count * 4;
+    const base = Math.max(suggested?.durationSeconds ?? count * 4, readingSeconds(moment.narration));
     return {
       id: moment.id,
       min,

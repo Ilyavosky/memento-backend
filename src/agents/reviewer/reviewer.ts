@@ -3,7 +3,9 @@ import type { JobContext } from "../../orchestrator/context.js";
 import { runAgent } from "../../orchestrator/run-agent.js";
 import { MIN_SECONDS_PER_MEDIA } from "../designer/designer.js";
 
-export const REVIEWER_PROMPT_VERSION = "reviewer-rules-v1";
+export const REVIEWER_PROMPT_VERSION = "reviewer-rules-v2";
+
+const CAPTION_WARN_CHARS = 160;
 
 export interface ReviewResult {
   passed: boolean;
@@ -39,6 +41,9 @@ export function reviewPlan(input: ReviewInput): ReviewResult {
     if (moment.mediaIds.length === 0) errors.push(`El momento ${moment.id} no tiene medios`);
     if (moment.narration.trim().length === 0) errors.push(`El momento ${moment.id} no tiene narracion`);
     if (moment.narration.length > 280) errors.push(`La narracion de ${moment.id} supera 280 caracteres`);
+    else if (moment.narration.length > CAPTION_WARN_CHARS) {
+      warnings.push(`La narracion de ${moment.id} es larga para un subtitulo (${moment.narration.length} caracteres)`);
+    }
 
     for (const mediaId of moment.mediaIds) {
       if (!known.has(mediaId)) errors.push(`El momento ${moment.id} usa un medio inexistente: ${mediaId}`);
