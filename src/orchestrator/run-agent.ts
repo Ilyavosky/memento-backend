@@ -28,21 +28,22 @@ function clip(text: string, max: number): string {
 export async function runAgent<T>(ctx: JobContext, spec: AgentSpec, fn: () => Promise<AgentResult<T>>): Promise<T> {
   const startedAt = new Date();
   const expiresAt = new Date(startedAt.getTime() + AGENT_RUN_RETENTION_DAYS * 86_400_000);
-  const runId = await agentRuns.start({
-    workspaceId: ctx.workspace.id,
-    jobId: ctx.job.id,
-    agent: spec.agent,
-    status: "started",
-    model: spec.model,
-    promptVersion: spec.promptVersion,
-    error: null,
-    startedAt,
-    finishedAt: null,
-    expiresAt,
-  });
   await emitEvent(ctx.job.id, ctx.workspace.id, spec.agent, "started", spec.startMessage);
+  let runId: Awaited<ReturnType<typeof agentRuns.start>> | null = null;
 
   try {
+    runId = await agentRuns.start({
+      workspaceId: ctx.workspace.id,
+      jobId: ctx.job.id,
+      agent: spec.agent,
+      status: "started",
+      model: spec.model,
+      promptVersion: spec.promptVersion,
+      error: null,
+      startedAt,
+      finishedAt: null,
+      expiresAt,
+    });
     const result = await fn();
     const finishedAt = new Date();
     await agentRuns.finish(runId, {
@@ -64,7 +65,7 @@ export async function runAgent<T>(ctx: JobContext, spec: AgentSpec, fn: () => Pr
   } catch (err) {
     const finishedAt = new Date();
     const message = err instanceof Error ? err.message : String(err);
-    await agentRuns
+    if (runId) await agentRuns
       .finish(runId, {
         status: "failed",
         error: clip(message, 4000),

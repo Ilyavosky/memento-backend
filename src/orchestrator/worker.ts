@@ -4,6 +4,7 @@ import type { JobRow, WorkspaceRow } from "../types/db.js";
 import type { JobContext } from "./context.js";
 import { handleAnalysis } from "./handlers/analysis.js";
 import { handleDelivery } from "./handlers/delivery.js";
+import { handleDriveBackup } from "./handlers/drive-backup.js";
 import { handleRender } from "./handlers/render.js";
 import { handleStoryboard } from "./handlers/storyboard.js";
 import { emitEvent, setWorkspaceStatus } from "./queue.js";
@@ -18,6 +19,7 @@ const HANDLERS: Record<JobRow["stage"], (ctx: JobContext) => Promise<void>> = {
   storyboard: handleStoryboard,
   render: handleRender,
   delivery: handleDelivery,
+  drive_backup: handleDriveBackup,
 };
 
 async function claimNext(workerId: string): Promise<JobRow | null> {
@@ -67,7 +69,9 @@ export async function processJob(job: JobRow, workerId: string): Promise<void> {
     const latest = await supabaseAdmin.from("jobs").select("status").eq("id", job.id).maybeSingle();
     if (latest.data?.status === "failed") {
       await emitEvent(job.id, job.workspace_id, null, "failed", `El proceso fallo: ${message}`);
-      await setWorkspaceStatus(job.workspace_id, "collecting").catch(() => undefined);
+      if (job.stage !== "drive_backup") {
+        await setWorkspaceStatus(job.workspace_id, "collecting").catch(() => undefined);
+      }
     } else {
       await emitEvent(job.id, job.workspace_id, null, "skipped", "Reintentando mas tarde");
     }

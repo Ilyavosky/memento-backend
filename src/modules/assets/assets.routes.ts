@@ -9,8 +9,10 @@ import { uuidParam } from "../../lib/params.js";
 import { ASSET_RULES, READ_URL_TTL_SECONDS, UPLOAD_URL_TTL_SECONDS } from "../../lib/constants.js";
 import { supabaseAdmin } from "../../db/supabase.js";
 import { assetKey, deleteObjects, headObject, signedDownloadUrl, signedUploadUrl } from "../../integrations/storage/r2.js";
-import type { AssetRow } from "../../types/db.js";
+import type { AssetRow, WorkspaceSettings } from "../../types/db.js";
 import { createNoteSchema, createUploadSchema, updateAssetSchema } from "./assets.schemas.js";
+import { enqueueJob, hasActiveContentJobs } from "../../orchestrator/queue.js";
+import { driveConnectionExists } from "../../integrations/drive/client.js";
 
 export const assetsRouter = Router({ mergeParams: true });
 
@@ -29,6 +31,51 @@ async function ensureCapacity(workspaceId: string): Promise<void> {
   raise(count.error, { status: 500, code: "asset_limit_check_failed", message: "No se pudo verificar el limite" });
   if ((count.count ?? 0) >= (workspace.data?.max_assets as number)) {
     throw new HttpError(409, "asset_limit_reached", "El espacio alcanzo el maximo de archivos");
+  }
+}
+
+async function assertContributionAllowed(
+  workspaceId: string,
+  userId: string,
+  kind: "photo" | "video" | "audio" | "note",
+  includesText = false,
+): Promise<void> {
+  const { data, error } = await supabaseAdmin.from("workspaces").select("settings, status").eq("id", workspaceId).single();
+  raise(error, { status: 500, code: "workspace_query_failed", message: "No se pudo leer el espacio" });
+  if (data?.status !== "collecting") {
+    throw new HttpError(409, "contributions_closed", "Este espacio no está recibiendo aportes");
+  }
+  if (await hasActiveContentJobs(workspaceId)) {
+    throw new HttpError(409, "pipeline_busy", "Los aportes están pausados mientras se procesa la historia");
+  }
+  const settings = (data?.settings ?? {}) as WorkspaceSettings;
+  if (settings.mode !== "live") return;
+
+  if (includesText) {
+    throw new HttpError(403, "live_event_no_text", "En un evento en vivo no se pueden adjuntar notas de texto");
+  }
+  if (kind !== "photo") {
+    throw new HttpError(403, "live_event_photo_only", "En este evento solo se pueden aportar fotos");
+  }
+  const now = Date.now();
+  if (settings.eventStartsAt && now < Date.parse(settings.eventStartsAt)) {
+    throw new HttpError(409, "event_not_open", "El evento todavía no está abierto para aportes");
+  }
+  if (settings.eventEndsAt && now > Date.parse(settings.eventEndsAt)) {
+    throw new HttpError(409, "event_closed", "La ventana de aportes de este evento terminó");
+  }
+
+  const { count, error: countError } = await supabaseAdmin
+    .from("assets")
+    .select("id", { count: "exact", head: true })
+    .eq("workspace_id", workspaceId)
+    .eq("uploaded_by", userId)
+    .eq("kind", "photo")
+    .is("deleted_at", null);
+  raise(countError, { status: 500, code: "member_asset_limit_check_failed", message: "No se pudo verificar el límite de aportes" });
+  const limit = settings.maxPhotosPerMember ?? 5;
+  if ((count ?? 0) >= limit) {
+    throw new HttpError(409, "member_asset_limit_reached", `Puedes aportar hasta ${limit} fotos a este evento`);
   }
 }
 
@@ -52,6 +99,7 @@ assetsRouter.post(
     const auth = req.auth!;
     const access = req.workspace!;
     const body = createUploadSchema.parse(req.body);
+    await assertContributionAllowed(access.id, auth.userId, body.kind, Boolean(body.contextNote));
     await ensureCapacity(access.id);
 
     const assetId = randomUUID();
@@ -127,6 +175,25 @@ assetsRouter.post(
       .select("*")
       .single();
     raise(error, { status: 500, code: "asset_confirm_failed", message: "No se pudo confirmar el archivo" });
+    if (await driveConnectionExists(access.id)) {
+      await supabaseAdmin
+        .from("assets")
+        .update({ drive_backup_status: "pending", drive_backup_error: null })
+        .eq("workspace_id", access.id)
+        .eq("id", asset.id);
+      try {
+        await enqueueJob({
+          workspaceId: access.id,
+          requestedBy: auth.userId,
+          stage: "drive_backup",
+          payload: { assetId: asset.id },
+          idempotencyKey: `asset-drive:${asset.id}`,
+        });
+      } catch (backupError) {
+        const message = backupError instanceof Error ? backupError.message : "No se pudo programar el respaldo de Drive";
+        await supabaseAdmin.from("assets").update({ drive_backup_status: "failed", drive_backup_error: message.slice(0, 500) }).eq("id", asset.id);
+      }
+    }
     res.json({ asset: data });
   }),
 );
@@ -138,6 +205,7 @@ assetsRouter.post(
     const auth = req.auth!;
     const access = req.workspace!;
     const body = createNoteSchema.parse(req.body);
+    await assertContributionAllowed(access.id, auth.userId, "note");
     await ensureCapacity(access.id);
 
     const { data, error } = await supabaseAdmin
@@ -155,13 +223,32 @@ assetsRouter.post(
       .select("*")
       .single();
     raise(error, { status: 500, code: "note_create_failed", message: "No se pudo guardar la nota" });
+    if (await driveConnectionExists(access.id)) {
+      await supabaseAdmin
+        .from("assets")
+        .update({ drive_backup_status: "pending", drive_backup_error: null })
+        .eq("workspace_id", access.id)
+        .eq("id", data.id);
+      try {
+        await enqueueJob({
+          workspaceId: access.id,
+          requestedBy: auth.userId,
+          stage: "drive_backup",
+          payload: { assetId: data.id },
+          idempotencyKey: `asset-drive:${data.id}`,
+        });
+      } catch (backupError) {
+        const message = backupError instanceof Error ? backupError.message : "No se pudo programar el respaldo de Drive";
+        await supabaseAdmin.from("assets").update({ drive_backup_status: "failed", drive_backup_error: message.slice(0, 500) }).eq("id", data.id);
+      }
+    }
     res.status(201).json({ asset: data });
   }),
 );
 
 assetsRouter.get(
   "/",
-  requireRole(),
+  requireRole("owner", "editor", "contributor"),
   handle(async (req, res) => {
     const auth = req.auth!;
     const access = req.workspace!;
@@ -170,10 +257,13 @@ assetsRouter.get(
       .select("*")
       .eq("workspace_id", access.id)
       .order("created_at", { ascending: true });
+    const memberVisibleData = access.role === "contributor"
+      ? (data ?? []).filter((asset) => asset.uploaded_by === auth.userId)
+      : data;
     raise(error, { status: 500, code: "asset_list_failed", message: "No se pudieron leer los archivos" });
 
     const assets = await Promise.all(
-      ((data ?? []) as AssetRow[]).map(async (asset) => ({
+      ((memberVisibleData ?? []) as AssetRow[]).map(async (asset) => ({
         ...asset,
         url:
           asset.r2_key && asset.status !== "pending"
@@ -193,6 +283,13 @@ assetsRouter.patch(
     const access = req.workspace!;
     const assetId = uuidParam(req, "assetId");
     const body = updateAssetSchema.parse(req.body);
+    if (body.contextNote) {
+      const workspace = await supabaseAdmin.from("workspaces").select("settings").eq("id", access.id).single();
+      raise(workspace.error, { status: 500, code: "workspace_query_failed", message: "No se pudo leer el espacio" });
+      if ((workspace.data?.settings as WorkspaceSettings | null)?.mode === "live") {
+        throw new HttpError(403, "live_event_no_text", "En un evento en vivo no se pueden agregar notas de texto");
+      }
+    }
     const patch: Record<string, unknown> = {};
     if (body.contextNote !== undefined) patch.context_note = body.contextNote;
     if (body.capturedAt !== undefined) patch.captured_at = body.capturedAt;
@@ -220,17 +317,23 @@ assetsRouter.delete(
     const assetId = uuidParam(req, "assetId");
     const asset = await loadAsset(access.id, assetId);
 
-    const { error } = await auth.db
+    if (asset.uploaded_by !== auth.userId && access.role !== "owner" && access.role !== "editor") {
+      throw new HttpError(403, "forbidden", "No tienes permiso para esta accion");
+    }
+
+    // The new tombstone fails the user's SELECT policy (deleted_at IS NULL),
+    // including when UPDATE has no RETURNING. Authorize above, then write on
+    // the server so deleted assets remain hidden by RLS.
+    const { data, error } = await supabaseAdmin
       .from("assets")
       .update({ deleted_at: new Date().toISOString() })
       .eq("id", asset.id)
-      .eq("workspace_id", access.id);
+      .eq("workspace_id", access.id)
+      .is("deleted_at", null)
+      .select("id")
+      .maybeSingle();
     raise(error, { status: 500, code: "asset_delete_failed", message: "No se pudo eliminar el archivo" });
-
-    if (asset.r2_key) {
-      await deleteObjects([asset.r2_key]).catch((err) => console.error("r2 cleanup failed", err));
-      await supabaseAdmin.from("assets").update({ r2_key: null }).eq("id", asset.id);
-    }
+    if (!data) throw new HttpError(404, "asset_not_found", "Archivo no encontrado");
     res.status(204).end();
   }),
 );

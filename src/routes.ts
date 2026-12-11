@@ -6,6 +6,7 @@ import { assetsRouter } from "./modules/assets/assets.routes.js";
 import { jobsRouter } from "./modules/jobs/jobs.routes.js";
 import { storyPlansRouter } from "./modules/story-plans/story-plans.routes.js";
 import { deliverablesRouter } from "./modules/deliverables/deliverables.routes.js";
+import { driveOAuthRouter, workspaceDriveRouter } from "./modules/drive/drive.routes.js";
 
 export const apiRouter = Router();
 
@@ -16,4 +17,6 @@ apiRouter.use("/workspaces/:workspaceId/assets", assetsRouter);
 apiRouter.use("/workspaces/:workspaceId/jobs", jobsRouter);
 apiRouter.use("/workspaces/:workspaceId/story-plan", storyPlansRouter);
 apiRouter.use("/workspaces/:workspaceId/deliverables", deliverablesRouter);
+apiRouter.use("/workspaces/:workspaceId/drive", workspaceDriveRouter);
+apiRouter.use("/drive/oauth", driveOAuthRouter);
 apiRouter.use("/workspaces", workspacesRouter);

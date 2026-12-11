@@ -38,6 +38,17 @@ export async function hasActiveJobs(workspaceId: string): Promise<boolean> {
   return (count ?? 0) > 0;
 }
 
+export async function hasActiveContentJobs(workspaceId: string): Promise<boolean> {
+  const { count, error } = await supabaseAdmin
+    .from("jobs")
+    .select("id", { count: "exact", head: true })
+    .eq("workspace_id", workspaceId)
+    .neq("stage", "drive_backup")
+    .in("status", ["queued", "running"]);
+  raise(error, { status: 500, code: "job_query_failed", message: "No se pudo leer el estado de las tareas" });
+  return (count ?? 0) > 0;
+}
+
 export async function renderQuotaAvailable(workspaceId: string, maxRenders: number): Promise<boolean> {
   const { count, error } = await supabaseAdmin
     .from("jobs")
@@ -73,6 +84,10 @@ export async function emitEvent(
 }
 
 export async function setProgress(jobId: string, progress: number): Promise<void> {
+  if (!Number.isFinite(progress)) {
+    console.error("job progress skipped: non-finite value", { jobId, progress });
+    return;
+  }
   const value = Math.max(0, Math.min(100, Math.round(progress)));
   const { error } = await supabaseAdmin.from("jobs").update({ progress: value }).eq("id", jobId);
   if (error) console.error("job progress failed", error.message);

@@ -4,13 +4,29 @@ export const toneSchema = z.enum(["warm", "funny", "nostalgic", "epic", "minimal
 
 export const settingsSchema = z
   .object({
-    autoApprove: z.boolean().optional(),
+    mode: z.enum(["open", "live"]).optional(),
+    eventStartsAt: z.string().datetime({ offset: true }).optional(),
+    eventEndsAt: z.string().datetime({ offset: true }).optional(),
+    maxPhotosPerMember: z.number().int().min(1).max(20).optional(),
+    showDates: z.boolean().optional(),
+    showLocations: z.boolean().optional(),
     orientation: z.enum(["vertical", "horizontal", "square"]).optional(),
     maxDurationSeconds: z.number().int().min(10).max(300).optional(),
     music: z.enum(["auto", "off"]).optional(),
     musicPrompt: z.string().trim().max(500).optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((settings, ctx) => {
+    if (settings.mode === "live" && !settings.eventStartsAt) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["eventStartsAt"], message: "El evento necesita una hora de inicio" });
+    }
+    if (settings.mode === "live" && !settings.eventEndsAt) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["eventEndsAt"], message: "El evento necesita una hora de cierre" });
+    }
+    if (settings.eventStartsAt && settings.eventEndsAt && Date.parse(settings.eventEndsAt) <= Date.parse(settings.eventStartsAt)) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["eventEndsAt"], message: "La hora de cierre debe ser posterior al inicio" });
+    }
+  });
 
 export const createWorkspaceSchema = z
   .object({

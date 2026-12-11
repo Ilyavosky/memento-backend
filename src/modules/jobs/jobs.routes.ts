@@ -15,6 +15,7 @@ import {
   setWorkspaceStatus,
 } from "../../orchestrator/queue.js";
 import { storyPlans } from "../../db/repositories.js";
+import { countAvailableVisualAssets } from "../../lib/visual-assets.js";
 
 export const jobsRouter = Router({ mergeParams: true });
 
@@ -42,22 +43,17 @@ jobsRouter.post(
     const workspace = await supabaseAdmin.from("workspaces").select("max_renders").eq("id", access.id).single();
     raise(workspace.error, { status: 500, code: "workspace_query_failed", message: "No se pudo leer el espacio" });
 
-    if (body.stage === "analysis") {
-      const { count, error } = await supabaseAdmin
-        .from("assets")
-        .select("id", { count: "exact", head: true })
-        .eq("workspace_id", access.id)
-        .is("deleted_at", null)
-        .in("status", ["uploaded", "analyzing", "ready"]);
-      raise(error, { status: 500, code: "asset_query_failed", message: "No se pudieron leer los archivos" });
-      if ((count ?? 0) === 0) {
-        throw new HttpError(400, "no_assets", "Sube al menos un recuerdo antes de procesar");
-      }
+    if (body.stage === "analysis" && (await countAvailableVisualAssets(access.id)) < 2) {
+      throw new HttpError(400, "minimum_visual_assets", "Agrega al menos 2 fotos o videos disponibles antes de iniciar el análisis");
     }
 
     if (body.stage === "render") {
       const plan = await storyPlans.latestApproved(access.id);
       if (!plan) throw new HttpError(409, "no_approved_plan", "No hay una historia aprobada");
+      const mediaIds = plan.moments.filter((moment) => !moment.excluded).flatMap((moment) => moment.mediaIds);
+      if ((await countAvailableVisualAssets(access.id, mediaIds)) < 2) {
+        throw new HttpError(409, "minimum_visual_assets", "La historia necesita al menos 2 fotos o videos disponibles para generar los entregables");
+      }
       assertQuota(await renderQuotaAvailable(access.id, workspace.data?.max_renders as number));
     }
 
@@ -88,7 +84,7 @@ jobsRouter.post(
 
 jobsRouter.get(
   "/",
-  requireRole(),
+  requireRole("owner", "editor"),
   handle(async (req, res) => {
     const auth = req.auth!;
     const access = req.workspace!;
@@ -106,7 +102,7 @@ jobsRouter.get(
 
 jobsRouter.get(
   "/:jobId",
-  requireRole(),
+  requireRole("owner", "editor"),
   handle(async (req, res) => {
     const auth = req.auth!;
     const access = req.workspace!;
@@ -125,7 +121,7 @@ jobsRouter.get(
 
 jobsRouter.get(
   "/:jobId/events",
-  requireRole(),
+  requireRole("owner", "editor"),
   handle(async (req, res) => {
     const auth = req.auth!;
     const access = req.workspace!;
@@ -146,7 +142,7 @@ jobsRouter.get(
 
 jobsRouter.get(
   "/events/feed",
-  requireRole(),
+  requireRole("owner", "editor"),
   handle(async (req, res) => {
     const auth = req.auth!;
     const access = req.workspace!;

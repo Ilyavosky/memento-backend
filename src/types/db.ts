@@ -3,7 +3,7 @@ export type Tone = "warm" | "funny" | "nostalgic" | "epic" | "minimal";
 export type WorkspaceStatus = "draft" | "collecting" | "processing" | "ready" | "archived";
 export type AssetKind = "photo" | "video" | "audio" | "note";
 export type AssetStatus = "pending" | "uploaded" | "analyzing" | "ready" | "failed";
-export type JobStage = "analysis" | "storyboard" | "render" | "delivery";
+export type JobStage = "analysis" | "storyboard" | "render" | "delivery" | "drive_backup";
 export type JobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 export type AgentName = "curator" | "narrator" | "designer" | "editor" | "reviewer";
 export type EventStatus = "started" | "succeeded" | "failed" | "skipped";
@@ -11,7 +11,12 @@ export type DeliverableKind = "video" | "collage" | "timeline" | "cover";
 export type Orientation = "vertical" | "horizontal" | "square";
 
 export interface WorkspaceSettings {
-  autoApprove?: boolean;
+  mode?: "open" | "live";
+  eventStartsAt?: string;
+  eventEndsAt?: string;
+  maxPhotosPerMember?: number;
+  showDates?: boolean;
+  showLocations?: boolean;
   orientation?: Orientation;
   maxDurationSeconds?: number;
   music?: "auto" | "off";
@@ -41,6 +46,10 @@ export interface AssetRow {
   original_name: string | null;
   size_bytes: number;
   r2_key: string | null;
+  drive_file_id?: string | null;
+  drive_backup_status?: "not_requested" | "pending" | "succeeded" | "failed";
+  drive_backup_error?: string | null;
+  drive_backed_up_at?: string | null;
   status: AssetStatus;
   captured_at: string | null;
   context_note: string | null;
@@ -81,6 +90,10 @@ export interface DeliverableRow {
   mime_type: string | null;
   size_bytes: number | null;
   r2_key: string | null;
+  drive_file_id?: string | null;
+  drive_backup_status?: "not_requested" | "pending" | "succeeded" | "failed";
+  drive_backup_error?: string | null;
+  drive_backed_up_at?: string | null;
   metadata: Record<string, unknown>;
   created_at: string;
   updated_at: string;

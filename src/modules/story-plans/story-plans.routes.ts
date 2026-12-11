@@ -8,6 +8,7 @@ import { HttpError } from "../../lib/http-error.js";
 import { supabaseAdmin } from "../../db/supabase.js";
 import { storyPlans } from "../../db/repositories.js";
 import { assertQuota, enqueueJob, hasActiveJobs, renderQuotaAvailable, setWorkspaceStatus } from "../../orchestrator/queue.js";
+import { countAvailableVisualAssets } from "../../lib/visual-assets.js";
 
 export const storyPlansRouter = Router({ mergeParams: true });
 
@@ -23,6 +24,7 @@ const updatePlanSchema = z
             id: z.string().min(1).max(64),
             title: z.string().trim().min(1).max(200).optional(),
             narration: z.string().trim().max(1000).optional(),
+            excluded: z.boolean().optional(),
           })
           .strict(),
       )
@@ -33,11 +35,10 @@ const updatePlanSchema = z
 
 storyPlansRouter.get(
   "/",
-  requireRole(),
+  requireRole("owner", "editor"),
   handle(async (req, res) => {
     const access = req.workspace!;
     const plan = await storyPlans.latest(access.id);
-    if (!plan) throw new HttpError(404, "plan_not_found", "Todavia no hay una historia");
     res.json({ plan });
   }),
 );
@@ -56,18 +57,21 @@ storyPlansRouter.patch(
     let moments = plan.moments;
     if (body.moments) {
       const edits = new Map(body.moments.map((moment) => [moment.id, moment]));
+      if (edits.size !== body.moments.length || edits.size !== plan.moments.length) {
+        throw new HttpError(400, "invalid_moment_order", "Incluye cada capítulo una sola vez al guardar el orden");
+      }
       for (const id of edits.keys()) {
         if (!plan.moments.some((moment) => moment.id === id)) {
           throw new HttpError(400, "unknown_moment", `Momento desconocido: ${id}`);
         }
       }
-      moments = plan.moments.map((moment) => {
-        const edit = edits.get(moment.id);
-        if (!edit) return moment;
+      moments = body.moments.map((edit) => {
+        const moment = plan.moments.find((candidate) => candidate.id === edit.id)!;
         return {
           ...moment,
           title: edit.title ?? moment.title,
           narration: edit.narration ?? moment.narration,
+          excluded: edit.excluded ?? moment.excluded ?? false,
         };
       });
     }
@@ -80,13 +84,20 @@ storyPlansRouter.patch(
 
 storyPlansRouter.post(
   "/approve",
-  requireRole("owner", "editor"),
+  requireRole("owner"),
   handle(async (req, res) => {
     const auth = req.auth!;
     const access = req.workspace!;
     const plan = await storyPlans.latest(access.id);
     if (!plan || plan.status !== "draft") {
       throw new HttpError(409, "plan_not_approvable", "No hay una historia en borrador para aprobar");
+    }
+    if (plan.moments.every((moment) => moment.excluded)) {
+      throw new HttpError(409, "empty_curation", "Incluye al menos un capítulo antes de aprobar la historia");
+    }
+    const mediaIds = plan.moments.filter((moment) => !moment.excluded).flatMap((moment) => moment.mediaIds);
+    if ((await countAvailableVisualAssets(access.id, mediaIds)) < 2) {
+      throw new HttpError(409, "minimum_visual_assets", "La historia necesita al menos 2 fotos o videos disponibles para generar los entregables");
     }
     if (await hasActiveJobs(access.id)) {
       throw new HttpError(409, "pipeline_busy", "Ya hay un proceso en curso para este espacio");

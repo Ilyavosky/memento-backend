@@ -33,8 +33,15 @@ export function signedUploadUrl(key: string, contentType: string, expiresInSecon
   });
 }
 
-export function signedDownloadUrl(key: string, expiresInSeconds: number): Promise<string> {
-  return getSignedUrl(client, new GetObjectCommand({ Bucket: env.R2_BUCKET, Key: key }), {
+export function signedDownloadUrl(key: string, expiresInSeconds: number, downloadName?: string): Promise<string> {
+  const disposition = downloadName
+    ? `attachment; filename*=UTF-8''${encodeURIComponent(downloadName.replace(/[\\/\r\n]/g, "_"))}`
+    : undefined;
+  return getSignedUrl(client, new GetObjectCommand({
+    Bucket: env.R2_BUCKET,
+    Key: key,
+    ...(disposition ? { ResponseContentDisposition: disposition } : {}),
+  }), {
     expiresIn: expiresInSeconds,
   });
 }

@@ -25,7 +25,8 @@ workspacesRouter.post(
         name: body.name,
         description: body.description,
         tone: body.tone,
-        settings: body.settings,
+        settings: { mode: "open", showDates: false, showLocations: false, ...body.settings },
+        status: "collecting",
       })
       .select("*")
       .single();
@@ -74,7 +75,12 @@ workspacesRouter.patch(
     if (body.name !== undefined) patch.name = body.name;
     if (body.description !== undefined) patch.description = body.description;
     if (body.tone !== undefined) patch.tone = body.tone;
-    if (body.settings !== undefined) patch.settings = body.settings;
+    if (body.settings !== undefined) {
+      const existing = await auth.db.from("workspaces").select("settings").eq("id", access.id).single();
+      raise(existing.error, { status: 500, code: "workspace_query_failed", message: "No se pudo leer la configuración" });
+      if (!existing.data) throw new HttpError(404, "workspace_not_found", "Espacio no encontrado");
+      patch.settings = { ...(existing.data.settings ?? {}), ...body.settings };
+    }
     if (body.status !== undefined) patch.status = body.status;
     if (Object.keys(patch).length === 0) throw new HttpError(400, "empty_update", "No hay cambios que aplicar");
 
@@ -107,7 +113,7 @@ workspacesRouter.delete(
 
 workspacesRouter.get(
   "/:workspaceId/members",
-  requireRole(),
+  requireRole("owner"),
   handle(async (req, res) => {
     const auth = req.auth!;
     const access = req.workspace!;
@@ -160,14 +166,11 @@ workspacesRouter.patch(
 
 workspacesRouter.delete(
   "/:workspaceId/members/:userId",
-  requireRole(),
+  requireRole("owner"),
   handle(async (req, res) => {
     const auth = req.auth!;
     const access = req.workspace!;
     const userId = uuidParam(req, "userId");
-    if (userId !== auth.userId && access.role !== "owner") {
-      throw new HttpError(403, "forbidden", "No tienes permiso para esta accion");
-    }
     const { data, error } = await auth.db
       .from("memberships")
       .delete()
