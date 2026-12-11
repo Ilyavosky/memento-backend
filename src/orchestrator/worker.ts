@@ -60,6 +60,8 @@ export async function processJob(job: JobRow, workerId: string): Promise<void> {
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`job ${job.id} (${job.stage}) fallo`, message);
+    const info = (err as { errInfo?: unknown }).errInfo;
+    if (info) console.error("detalle de validacion", JSON.stringify(info, null, 1).slice(0, 4000));
     await complete(job.id, false, message.slice(0, 1000));
 
     const latest = await supabaseAdmin.from("jobs").select("status").eq("id", job.id).maybeSingle();

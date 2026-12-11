@@ -7,7 +7,7 @@ let connecting: Promise<Db> | null = null;
 export async function getDb(): Promise<Db> {
   if (client) return client.db(env.MONGODB_DB);
   if (!connecting) {
-    const next = new MongoClient(env.MONGODB_URI, { serverSelectionTimeoutMS: 10000 });
+    const next = new MongoClient(env.MONGODB_URI, { serverSelectionTimeoutMS: 10000, ignoreUndefined: true });
     connecting = next
       .connect()
       .then(() => {

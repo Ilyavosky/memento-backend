@@ -14,6 +14,7 @@ export interface MediaAnalysisDoc {
     confidence?: number;
   };
   quality?: { sharpness: number; exposure: number; issues: string[] };
+  focus?: { x: number; y: number };
   duplicateOfMediaId: string | null;
   contentHash?: string;
   tags: string[];
@@ -30,14 +31,54 @@ export interface PlanMoment {
   startsAt: Date | null;
   mediaIds: string[];
   narration: string;
+  headline?: string;
   sources: string[];
   uncertainFields: string[];
+}
+
+export type DesignTransition = "fade" | "slide" | "zoom" | "wipe" | "carousel" | "none";
+export type MomentLayout = "single" | "stack" | "burst";
+export type TextStyle = "caption" | "headline" | "none";
+export type ColorGrade = "none" | "muted" | "boost";
+
+export interface MusicBrief {
+  genre: string;
+  mood: string;
+  bpm: number;
+  key: string;
+  instruments: string[];
+  arc: Array<{ section: "intro" | "build" | "peak" | "outro"; description: string }>;
+  avoid: string[];
+  vocals: boolean;
+  userRequest: string | null;
+}
+
+export interface PlanMusic {
+  brief: MusicBrief;
+  r2Key?: string;
+  durationSeconds?: number;
+  model?: string;
+}
+
+export interface PlanDesignMoment {
+  id: string;
+  durationSeconds: number;
+  transition: DesignTransition;
+  beats?: number;
+  layout?: MomentLayout;
+  textStyle?: TextStyle;
+  flash?: boolean;
+  punchIn?: boolean;
 }
 
 export interface PlanDesign {
   orientation: Orientation;
   coverMediaId: string | null;
-  moments: Array<{ id: string; durationSeconds: number; transition: "fade" | "slide" | "zoom" | "none" }>;
+  moments: PlanDesignMoment[];
+  bpm?: number;
+  teaserMediaIds?: string[];
+  grade?: ColorGrade;
+  music?: PlanMusic;
 }
 
 export interface StoryPlanDoc {

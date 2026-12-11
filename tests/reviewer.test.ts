@@ -76,7 +76,7 @@ describe("reviewPlan", () => {
   });
 
   it("rejects plans that cannot fit the maximum duration", () => {
-    const result = reviewPlan({ moments: [moment("m1", [A, B])], design: design(["m1"], 50), analyses, maxDurationSeconds: 3 });
+    const result = reviewPlan({ moments: [moment("m1", [A, B])], design: design(["m1"], 50), analyses, maxDurationSeconds: 1 });
     expect(result.passed).toBe(false);
     expect(result.errors.some((error) => error.includes("demasiados medios"))).toBe(true);
     expect(result.errors.some((error) => error.includes("supera el maximo"))).toBe(true);
