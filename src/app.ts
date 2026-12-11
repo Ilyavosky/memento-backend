@@ -2,7 +2,7 @@ import cors from "cors";
 import express from "express";
 import { env } from "./config/env.js";
 import { errorHandler, notFound } from "./middleware/error-handler.js";
-import { authRouter } from "./modules/auth/auth.routes.js";
+import { apiRouter } from "./routes.js";
 
 export function createApp() {
   const app = express();
@@ -13,7 +13,7 @@ export function createApp() {
     res.json({ status: "ok" });
   });
 
-  app.use("/api/auth", authRouter);
+  app.use("/api", apiRouter);
 
   app.use(notFound);
   app.use(errorHandler);
