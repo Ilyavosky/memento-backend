@@ -62,7 +62,7 @@ export function buildEdit(
         asset: {
           type: "title",
           text: moment.narration,
-          style: "subtle",
+          style: "subtitle",
           size: "x-small",
           position: "bottom",
         },

@@ -162,17 +162,18 @@ async function analyzeAsset(ctx: JobContext, asset: AssetRow): Promise<AssetOutc
   tokens.output += result.usage.output;
 
   const analysis = result.data;
+  const clampList = (items: string[], max: number) => items.slice(0, max).map((item) => item.slice(0, 200));
   const doc: MediaAnalysisDoc = {
     ...base,
-    description: analysis.description,
+    description: analysis.description.slice(0, 2000),
     capturedAt: resolveCapturedAt(asset, analysis),
     duplicateOfMediaId: null,
     contentHash,
-    tags: analysis.tags,
-    uncertainFields: analysis.uncertainFields,
+    tags: clampList(analysis.tags, 30),
+    uncertainFields: clampList(analysis.uncertainFields, 20),
   };
-  if (analysis.transcript) doc.transcript = analysis.transcript;
-  if (analysis.quality) doc.quality = analysis.quality;
+  if (analysis.transcript) doc.transcript = analysis.transcript.slice(0, 20000);
+  if (analysis.quality) doc.quality = { ...analysis.quality, issues: clampList(analysis.quality.issues, 20) };
   await mediaAnalysis.insert(doc);
   await setAssetStatus(asset.id, "ready");
   return { status: "analyzed", tokens };
