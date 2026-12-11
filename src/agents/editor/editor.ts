@@ -1,19 +1,21 @@
 import type { ObjectId } from "mongodb";
 import { env } from "../../config/env.js";
 import { DEFAULT_MAX_DURATION_SECONDS, RENDER_SOURCE_URL_TTL_SECONDS } from "../../lib/constants.js";
-import { sleep } from "../../lib/pool.js";
-import { renderManifests } from "../../db/repositories.js";
+import { readImageDimensions } from "../../lib/image-dimensions.js";
+import { mapPool, sleep } from "../../lib/pool.js";
+import { mediaAnalysis, renderManifests } from "../../db/repositories.js";
 import type { PlanDesign, PlanMoment, RenderManifestDoc, StoryPlanDoc } from "../../db/mongo-types.js";
 import { supabaseAdmin } from "../../db/supabase.js";
 import { getRender, submitRender, type ShotstackStatus } from "../../integrations/shotstack/client.js";
-import { buildEdit, type RenderSource } from "../../integrations/shotstack/edit.js";
-import { signedDownloadUrl } from "../../integrations/storage/r2.js";
+import { buildEdit, type MusicInput, type RenderSource } from "../../integrations/shotstack/edit.js";
+import { getObjectHead, signedDownloadUrl } from "../../integrations/storage/r2.js";
+import { ensureMusic } from "../composer/composer.js";
 import type { JobContext } from "../../orchestrator/context.js";
 import { setProgress } from "../../orchestrator/queue.js";
 import { runAgent } from "../../orchestrator/run-agent.js";
 import type { AssetRow } from "../../types/db.js";
 
-export const EDITOR_PROMPT_VERSION = "editor-shotstack-v2";
+export const EDITOR_PROMPT_VERSION = "editor-shotstack-v3";
 
 const CLOSING_TEXT = "Hecho con Memento";
 
@@ -42,15 +44,45 @@ async function loadSources(workspaceId: string, moments: PlanMoment[]): Promise<
   return new Map(((data ?? []) as AssetRow[]).map((asset) => [asset.id, asset]));
 }
 
-async function resolveMusic(): Promise<{ stored: string; submitted: string } | null> {
-  if (env.MUSIC_URL) return { stored: env.MUSIC_URL, submitted: env.MUSIC_URL };
+interface ResolvedMusic {
+  stored: MusicInput;
+  submitted: MusicInput;
+}
+
+async function resolveMusic(ctx: JobContext, plan: StoryPlanDoc): Promise<ResolvedMusic | null> {
+  if (ctx.workspace.settings.music === "off") return null;
+  if (env.MUSIC_URL) {
+    const input = { src: env.MUSIC_URL, volume: env.MUSIC_VOLUME };
+    return { stored: input, submitted: input };
+  }
   if (env.MUSIC_R2_KEY) {
     return {
-      stored: `r2://${env.MUSIC_R2_KEY}`,
-      submitted: await signedDownloadUrl(env.MUSIC_R2_KEY, RENDER_SOURCE_URL_TTL_SECONDS),
+      stored: { src: `r2://${env.MUSIC_R2_KEY}`, volume: env.MUSIC_VOLUME },
+      submitted: { src: await signedDownloadUrl(env.MUSIC_R2_KEY, RENDER_SOURCE_URL_TTL_SECONDS), volume: env.MUSIC_VOLUME },
     };
   }
-  return null;
+  const music = await ensureMusic(ctx, plan, { hasClosing: true });
+  if (!music?.r2Key) return null;
+  const meta = { volume: env.MUSIC_VOLUME, ...(music.durationSeconds ? { durationSeconds: music.durationSeconds } : {}) };
+  return {
+    stored: { src: `r2://${music.r2Key}`, ...meta },
+    submitted: { src: await signedDownloadUrl(music.r2Key, RENDER_SOURCE_URL_TTL_SECONDS), ...meta },
+  };
+}
+
+async function measurePhotos(assets: Map<string, AssetRow>): Promise<Map<string, number>> {
+  const photos = [...assets.values()].filter((asset) => asset.kind === "photo" && asset.r2_key);
+  const aspects = new Map<string, number>();
+  await mapPool(photos, 4, async (asset) => {
+    try {
+      const head = await getObjectHead(asset.r2_key as string, 512 * 1024);
+      const size = readImageDimensions(head);
+      if (size) aspects.set(asset.id, size.width / size.height);
+    } catch (err) {
+      console.error("no se pudo medir la foto", asset.id, err);
+    }
+  });
+  return aspects;
 }
 
 export async function runEditor(
@@ -74,15 +106,28 @@ export async function runEditor(
         return asset;
       };
 
+      const analyses = await mediaAnalysis.latestForMedia(ctx.workspace.id, [...assets.keys()]);
+      const focusById = new Map(analyses.filter((analysis) => analysis.focus).map((analysis) => [analysis.mediaId, analysis.focus]));
+      const aspects = await measurePhotos(assets);
+      const describe = (mediaId: string): Pick<RenderSource, "aspect" | "focus"> => ({
+        aspect: aspects.get(mediaId),
+        focus: focusById.get(mediaId),
+      });
+
       const keyResolver = (mediaId: string): RenderSource => {
         const asset = sourceFor(mediaId);
-        return { kind: asset.kind as "photo" | "video", src: `r2://${asset.r2_key}` };
+        return { kind: asset.kind as "photo" | "video", src: `r2://${asset.r2_key}`, ...describe(mediaId) };
       };
-      const music = await resolveMusic();
-      const baseOptions = { title: plan.title, closingText: CLOSING_TEXT, resolution: env.SHOTSTACK_RESOLUTION };
+      const music = await resolveMusic(ctx, plan);
+      const baseOptions = {
+        title: plan.title,
+        closingText: CLOSING_TEXT,
+        resolution: env.SHOTSTACK_RESOLUTION,
+        stackLayout: env.LAYOUT_STACK,
+      };
       const stored = buildEdit(plan.moments, plan.design as PlanDesign, keyResolver, {
         ...baseOptions,
-        musicSrc: music?.stored,
+        music: music?.stored,
       });
 
       const urls = new Map<string, string>();
@@ -95,9 +140,9 @@ export async function runEditor(
         plan.design as PlanDesign,
         (mediaId) => {
           const asset = sourceFor(mediaId);
-          return { kind: asset.kind as "photo" | "video", src: urls.get(mediaId) as string };
+          return { kind: asset.kind as "photo" | "video", src: urls.get(mediaId) as string, ...describe(mediaId) };
         },
-        { ...baseOptions, musicSrc: music?.submitted },
+        { ...baseOptions, music: music?.submitted },
       );
 
       const now = new Date();

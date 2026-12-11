@@ -14,6 +14,8 @@ export interface WorkspaceSettings {
   autoApprove?: boolean;
   orientation?: Orientation;
   maxDurationSeconds?: number;
+  music?: "auto" | "off";
+  musicPrompt?: string;
 }
 
 export interface WorkspaceRow {

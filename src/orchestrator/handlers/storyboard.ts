@@ -1,9 +1,10 @@
+import { fallbackBrief, runComposer } from "../../agents/composer/composer.js";
 import { runDesigner } from "../../agents/designer/designer.js";
 import { runNarrator, toPlanMoments } from "../../agents/narrator/narrator.js";
 import { runReviewer } from "../../agents/reviewer/reviewer.js";
 import { DEFAULT_MAX_DURATION_SECONDS } from "../../lib/constants.js";
 import { mediaAnalysis, storyPlans } from "../../db/repositories.js";
-import type { StoryPlanDoc } from "../../db/mongo-types.js";
+import type { MusicBrief, StoryPlanDoc } from "../../db/mongo-types.js";
 import { supabaseAdmin } from "../../db/supabase.js";
 import type { AssetRow } from "../../types/db.js";
 import type { JobContext } from "../context.js";
@@ -41,6 +42,9 @@ export async function handleStoryboard(ctx: JobContext): Promise<void> {
   const orientation = ctx.workspace.settings.orientation ?? "vertical";
   const maxMoments = Math.min(20, visual.length);
 
+  const musicEnabled = ctx.workspace.settings.music !== "off";
+  const musicRequest = ctx.workspace.settings.musicPrompt?.trim() || null;
+  let brief: MusicBrief | null = null;
   let feedback: string[] = [];
   let finalPlan: Pick<StoryPlanDoc, "title" | "moments" | "design"> | null = null;
   let lastErrors: string[] = [];
@@ -48,7 +52,13 @@ export async function handleStoryboard(ctx: JobContext): Promise<void> {
   for (let attempt = 1; attempt <= MAX_NARRATOR_ATTEMPTS; attempt += 1) {
     const narration = await runNarrator(ctx, { analyses, notesByMedia, maxMoments, feedback });
     const moments = toPlanMoments(narration);
-    const design = await runDesigner(ctx, { moments, orientation, maxDurationSeconds: maxDuration });
+    if (!brief) {
+      brief = musicEnabled
+        ? await runComposer(ctx, { title: narration.title, moments, userRequest: musicRequest })
+        : fallbackBrief(ctx.workspace.tone, null);
+    }
+    const designed = await runDesigner(ctx, { moments, orientation, maxDurationSeconds: maxDuration, brief, analyses: visual });
+    const design = musicEnabled ? { ...designed, music: { brief } } : designed;
     const review = await runReviewer(ctx, { moments, design, analyses, maxDurationSeconds: maxDuration });
     if (review.passed) {
       finalPlan = { title: narration.title, moments, design };

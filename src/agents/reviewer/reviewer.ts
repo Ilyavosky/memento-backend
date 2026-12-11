@@ -1,11 +1,11 @@
 import type { MediaAnalysisDoc, PlanDesign, PlanMoment } from "../../db/mongo-types.js";
 import type { JobContext } from "../../orchestrator/context.js";
 import { runAgent } from "../../orchestrator/run-agent.js";
-import { MIN_SECONDS_PER_MEDIA } from "../designer/designer.js";
 
-export const REVIEWER_PROMPT_VERSION = "reviewer-rules-v2";
+export const REVIEWER_PROMPT_VERSION = "reviewer-rules-v3";
 
 const CAPTION_WARN_CHARS = 160;
+const MIN_SECONDS_PER_MEDIA = 1;
 
 export interface ReviewResult {
   passed: boolean;

@@ -7,6 +7,8 @@ export const settingsSchema = z
     autoApprove: z.boolean().optional(),
     orientation: z.enum(["vertical", "horizontal", "square"]).optional(),
     maxDurationSeconds: z.number().int().min(10).max(300).optional(),
+    music: z.enum(["auto", "off"]).optional(),
+    musicPrompt: z.string().trim().max(500).optional(),
   })
   .strict();
 

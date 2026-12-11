@@ -3,6 +3,7 @@ import { getDb } from "./mongo.js";
 import type {
   AgentRunDoc,
   MediaAnalysisDoc,
+  PlanMusic,
   RenderManifestDoc,
   StoryPlanDoc,
 } from "./mongo-types.js";
@@ -74,6 +75,11 @@ export const storyPlans = {
     const docs = await collection<StoryPlanDoc>("story_plans");
     const latest = await docs.find({ workspaceId, status: "approved" }).sort({ version: -1 }).limit(1).toArray();
     return latest[0] ?? null;
+  },
+
+  async setMusic(workspaceId: string, version: number, music: PlanMusic): Promise<void> {
+    const docs = await collection<StoryPlanDoc>("story_plans");
+    await docs.updateOne({ workspaceId, version }, { $set: { "design.music": music, updatedAt: new Date() } });
   },
 
   async approve(workspaceId: string, version: number, userId: string): Promise<boolean> {

@@ -56,6 +56,12 @@ export async function getObjectBytes(key: string): Promise<Buffer> {
   return Buffer.from(await result.Body.transformToByteArray());
 }
 
+export async function getObjectHead(key: string, bytes: number): Promise<Buffer> {
+  const result = await client.send(new GetObjectCommand({ Bucket: env.R2_BUCKET, Key: key, Range: `bytes=0-${bytes - 1}` }));
+  if (!result.Body) throw new Error(`Objeto vacio: ${key}`);
+  return Buffer.from(await result.Body.transformToByteArray());
+}
+
 export async function putObject(key: string, body: Buffer | Uint8Array, contentType: string): Promise<void> {
   await client.send(new PutObjectCommand({ Bucket: env.R2_BUCKET, Key: key, Body: body, ContentType: contentType }));
 }

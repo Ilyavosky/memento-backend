@@ -13,7 +13,7 @@ import { emitEvent, setProgress } from "../../orchestrator/queue.js";
 import { runAgent } from "../../orchestrator/run-agent.js";
 import type { AssetRow } from "../../types/db.js";
 
-export const CURATOR_PROMPT_VERSION = "curator-v1";
+export const CURATOR_PROMPT_VERSION = "curator-v2";
 
 const analysisSchema = z.object({
   description: z.string().min(1).max(1500),
@@ -29,6 +29,7 @@ const analysisSchema = z.object({
       issues: z.array(z.string().max(100)).max(10),
     })
     .optional(),
+  focus: z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1) }).nullable().optional(),
   tags: z.array(z.string().max(50)).max(15),
   uncertainFields: z.array(z.string().max(100)).max(10),
 });
@@ -43,9 +44,10 @@ Rules:
 - If something cannot be determined, list it in uncertainFields instead of guessing.
 - For audio, transcribe the speech faithfully in "transcript" and summarize it in "description".
 - "capturedAt.iso" must be an ISO 8601 date only when the media itself shows evidence of it; otherwise use null with confidence 0.
+- "focus" is the center of the main subject as fractions of the frame: x from 0 (left edge) to 1 (right edge) and y from 0 (top edge) to 1 (bottom edge). When people are visible, point at the center of the face or of the group's faces, not at the body. For a video use the main subject of the most representative moment. Use null for audio or when there is no clear subject.
 - quality.sharpness and quality.exposure are scores from 0 to 1. Use quality.issues for problems such as "borrosa" or "sobreexpuesta". Omit quality for audio.
 Return only JSON with this shape:
-{"description": string, "transcript": string|null, "capturedAt": {"iso": string|null, "confidence": number}, "quality": {"sharpness": number, "exposure": number, "issues": string[]}, "tags": string[], "uncertainFields": string[]}`;
+{"description": string, "transcript": string|null, "capturedAt": {"iso": string|null, "confidence": number}, "quality": {"sharpness": number, "exposure": number, "issues": string[]}, "focus": {"x": number, "y": number}|null, "tags": string[], "uncertainFields": string[]}`;
 
 const GEMINI_AUDIO_MIME: Record<string, string> = {
   "audio/mpeg": "audio/mp3",
@@ -173,6 +175,7 @@ async function analyzeAsset(ctx: JobContext, asset: AssetRow): Promise<AssetOutc
     uncertainFields: clampList(analysis.uncertainFields, 20),
   };
   if (analysis.transcript) doc.transcript = analysis.transcript.slice(0, 20000);
+  if (analysis.focus) doc.focus = analysis.focus;
   if (analysis.quality) doc.quality = { ...analysis.quality, issues: clampList(analysis.quality.issues, 20) };
   await mediaAnalysis.insert(doc);
   await setAssetStatus(asset.id, "ready");
