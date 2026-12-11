@@ -15,6 +15,7 @@
     "mongo:up": "migrate-mongo up -f mongo/migrate-mongo-config.js",
     "mongo:down": "migrate-mongo down -f mongo/migrate-mongo-config.js",
     "mongo:status": "migrate-mongo status -f mongo/migrate-mongo-config.js",
+    "mongo:doctor": "node scripts/mongo-doctor.mjs",
     "worker": "tsx src/worker.ts",
     "start:worker": "node dist/worker.js",
     "test": "vitest run"
