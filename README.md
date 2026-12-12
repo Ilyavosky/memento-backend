@@ -153,3 +153,20 @@ npm test
 ```
 
 Con `WORKER_IN_PROCESS=true` la API procesa los jobs en el mismo proceso y no hace falta `npm run worker`.
+
+## Memento en Deska
+
+La carpeta `deska/` contiene dos paneles de la comunidad de Deska (SDK 8). Se instalan cargando la carpeta, sin pasar por el Marketplace.
+
+- `deska/memento-panel`: muestra Memento (https://memento.myuspot.org/) dentro de Deska, con la sesión guardada en el panel (`signedInEmbeds`). Incluye botones para recargar y abrir en el navegador.
+- `deska/memento-agentes`: tablero local de recuerdos que otros agentes de Deska pueden alimentar con las acciones `add_photo`, `add_anecdote`, `set_title` y `read_memories`. Permite guardar un collage PNG. Por las reglas de Deska, un panel con acciones de agente no se conecta a sitios externos, así que este tablero vive dentro de Deska y no envía datos al backend de Memento.
+
+### Instalar
+
+1. Abre Deska en el escritorio.
+2. Ve a Marketplace, Tuyos, Mis paneles, Crear un panel.
+3. Elige **Cargar una carpeta** y selecciona `deska/memento-panel`. Repite con `deska/memento-agentes`.
+4. En Memento, inicia sesión dentro del panel.
+5. En Memento Agentes, usa **Probar una acción** con `add_anecdote`. Después, en una tarea supervisada, pide a un agente: "Agrega esta foto y una anécdota al tablero de Memento Agentes y luego lee los recuerdos".
+
+Para publicarlos en el Marketplace hacen falta capturas en `screenshots/` (de 1 a 5) y la revisión de Deska.
