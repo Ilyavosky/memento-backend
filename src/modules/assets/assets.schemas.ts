@@ -11,6 +11,9 @@ export const createUploadSchema = z
     sizeBytes: z.number().int().positive(),
     contextNote: z.string().trim().max(NOTE_MAX_CHARS).optional(),
     capturedAt: capturedAtSchema.optional(),
+    location: z.string().trim().max(120).optional(),
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
   })
   .strict()
   .superRefine((value, ctx) => {
@@ -34,5 +37,6 @@ export const updateAssetSchema = z
   .object({
     contextNote: z.string().trim().max(NOTE_MAX_CHARS).nullable().optional(),
     capturedAt: capturedAtSchema.nullable().optional(),
+    location: z.string().trim().max(120).nullable().optional(),
   })
   .strict();

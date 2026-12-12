@@ -23,6 +23,7 @@ export interface WorkspaceSettings {
   musicPrompt?: string;
   publicShareEnabled?: boolean;
   publicShareToken?: string | null;
+  assetLocations?: Record<string, string>;
 }
 
 export interface WorkspaceRow {

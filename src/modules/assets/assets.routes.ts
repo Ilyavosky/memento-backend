@@ -13,6 +13,7 @@ import type { AssetRow, WorkspaceSettings } from "../../types/db.js";
 import { createNoteSchema, createUploadSchema, updateAssetSchema } from "./assets.schemas.js";
 import { enqueueJob, hasActiveContentJobs } from "../../orchestrator/queue.js";
 import { driveConnectionExists } from "../../integrations/drive/client.js";
+import { reverseGeocodeGeneralPlace } from "../../lib/geocoding.js";
 
 export const assetsRouter = Router({ mergeParams: true });
 
@@ -92,6 +93,22 @@ async function loadAsset(workspaceId: string, assetId: string): Promise<AssetRow
   return data as AssetRow;
 }
 
+async function saveAssetLocation(workspaceId: string, assetId: string, location: string | null): Promise<void> {
+  const { data, error } = await supabaseAdmin.from("workspaces").select("settings").eq("id", workspaceId).single();
+  if (error || !data) return;
+  const settings = (data.settings ?? {}) as WorkspaceSettings;
+  const nextLocations = { ...(settings.assetLocations ?? {}) };
+  if (location && location.trim()) {
+    nextLocations[assetId] = location.trim().slice(0, 120);
+  } else {
+    delete nextLocations[assetId];
+  }
+  await supabaseAdmin
+    .from("workspaces")
+    .update({ settings: { ...settings, assetLocations: nextLocations } })
+    .eq("id", workspaceId);
+}
+
 assetsRouter.post(
   "/uploads",
   requireRole("owner", "editor", "contributor"),
@@ -101,6 +118,16 @@ assetsRouter.post(
     const body = createUploadSchema.parse(req.body);
     await assertContributionAllowed(access.id, auth.userId, body.kind, Boolean(body.contextNote));
     await ensureCapacity(access.id);
+
+    const workspaceMeta = await supabaseAdmin.from("workspaces").select("settings").eq("id", access.id).single();
+    const workspaceSettings = (workspaceMeta.data?.settings ?? {}) as WorkspaceSettings;
+    const isLive = workspaceSettings.mode === "live";
+    const resolvedCapturedAt = body.capturedAt ?? (isLive ? new Date().toISOString() : null);
+
+    let resolvedLocation: string | null = body.location?.trim() || null;
+    if (!resolvedLocation && body.latitude !== undefined && body.longitude !== undefined) {
+      resolvedLocation = await reverseGeocodeGeneralPlace(body.latitude, body.longitude);
+    }
 
     const assetId = randomUUID();
     const extension = ASSET_RULES[body.kind].mimes[body.mimeType] as string;
@@ -118,16 +145,23 @@ assetsRouter.post(
         size_bytes: body.sizeBytes,
         r2_key: key,
         status: "pending",
-        captured_at: body.capturedAt ?? null,
+        captured_at: resolvedCapturedAt,
         context_note: body.contextNote ?? null,
       })
       .select("*")
       .single();
     raise(error, { status: 500, code: "asset_create_failed", message: "No se pudo registrar el archivo" });
 
+    if (resolvedLocation) {
+      await saveAssetLocation(access.id, assetId, resolvedLocation);
+    }
+
     const url = await signedUploadUrl(key, body.mimeType, UPLOAD_URL_TTL_SECONDS);
     res.status(201).json({
-      asset: data,
+      asset: {
+        ...data,
+        location: workspaceSettings.showLocations ? resolvedLocation : null,
+      },
       upload: {
         method: "PUT",
         url,
@@ -252,11 +286,13 @@ assetsRouter.get(
   handle(async (req, res) => {
     const auth = req.auth!;
     const access = req.workspace!;
-    const { data, error } = await auth.db
-      .from("assets")
-      .select("*")
-      .eq("workspace_id", access.id)
-      .order("created_at", { ascending: true });
+    const [assetsResult, workspaceMeta] = await Promise.all([
+      auth.db.from("assets").select("*").eq("workspace_id", access.id).order("created_at", { ascending: true }),
+      supabaseAdmin.from("workspaces").select("settings").eq("id", access.id).maybeSingle(),
+    ]);
+    const { data, error } = assetsResult;
+    const workspaceSettings = (workspaceMeta.data?.settings ?? {}) as WorkspaceSettings;
+    const assetLocations = workspaceSettings.showLocations ? (workspaceSettings.assetLocations ?? {}) : {};
     const memberVisibleData = access.role === "contributor"
       ? (data ?? []).filter((asset) => asset.uploaded_by === auth.userId)
       : data;
@@ -265,6 +301,7 @@ assetsRouter.get(
     const assets = await Promise.all(
       ((memberVisibleData ?? []) as AssetRow[]).map(async (asset) => ({
         ...asset,
+        location: assetLocations[asset.id] ?? null,
         url:
           asset.r2_key && asset.status !== "pending"
             ? await signedDownloadUrl(asset.r2_key, READ_URL_TTL_SECONDS)
@@ -293,18 +330,34 @@ assetsRouter.patch(
     const patch: Record<string, unknown> = {};
     if (body.contextNote !== undefined) patch.context_note = body.contextNote;
     if (body.capturedAt !== undefined) patch.captured_at = body.capturedAt;
-    if (Object.keys(patch).length === 0) throw new HttpError(400, "empty_update", "No hay cambios que aplicar");
+    if (Object.keys(patch).length === 0 && body.location === undefined) {
+      throw new HttpError(400, "empty_update", "No hay cambios que aplicar");
+    }
 
-    const { data, error } = await auth.db
-      .from("assets")
-      .update(patch)
-      .eq("id", assetId)
-      .eq("workspace_id", access.id)
-      .select("*")
-      .maybeSingle();
-    raise(error, { status: 500, code: "asset_update_failed", message: "No se pudo actualizar el archivo" });
-    if (!data) throw new HttpError(404, "asset_not_found", "Archivo no encontrado");
-    res.json({ asset: data });
+    let updatedRow: AssetRow | null = null;
+    if (Object.keys(patch).length > 0) {
+      const { data, error } = await auth.db
+        .from("assets")
+        .update(patch)
+        .eq("id", assetId)
+        .eq("workspace_id", access.id)
+        .select("*")
+        .maybeSingle();
+      raise(error, { status: 500, code: "asset_update_failed", message: "No se pudo actualizar el archivo" });
+      if (!data) throw new HttpError(404, "asset_not_found", "Archivo no encontrado");
+      updatedRow = data as AssetRow;
+    } else {
+      const existing = await loadAsset(access.id, assetId);
+      if (existing.uploaded_by !== auth.userId && access.role !== "owner" && access.role !== "editor") {
+        throw new HttpError(403, "forbidden", "No tienes permiso para esta accion");
+      }
+      updatedRow = existing;
+    }
+
+    if (body.location !== undefined) {
+      await saveAssetLocation(access.id, assetId, body.location);
+    }
+    res.json({ asset: { ...updatedRow, ...(body.location !== undefined ? { location: body.location || null } : {}) } });
   }),
 );
 
