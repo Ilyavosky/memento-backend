@@ -25,7 +25,7 @@ workspacesRouter.post(
         name: body.name,
         description: body.description,
         tone: body.tone,
-        settings: { mode: "open", showDates: false, showLocations: false, ...body.settings },
+        settings: { mode: "open", showDates: false, showLocations: false, showAuthors: false, ...body.settings },
         status: "collecting",
       })
       .select("*")

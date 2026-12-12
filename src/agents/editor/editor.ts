@@ -222,6 +222,21 @@ export async function runEditor(
           await setProgress(ctx.job.id, 8);
           await emitEvent(ctx.job.id, ctx.workspace.id, "editor", "started", "Descargando recuerdos para el render editorial");
 
+          const showAuthors = ctx.workspace.settings.showAuthors === true;
+          const authorById = new Map<string, string>();
+          if (showAuthors) {
+            const uploaderIds = [...new Set([...assets.values()].map((a) => a.uploaded_by).filter(Boolean))];
+            if (uploaderIds.length > 0) {
+              const profilesRes = await supabaseAdmin
+                .from("profiles")
+                .select("user_id, display_name")
+                .in("user_id", uploaderIds);
+              for (const p of (profilesRes.data ?? []) as Array<{ user_id: string; display_name: string | null }>) {
+                if (p.display_name?.trim()) authorById.set(p.user_id, p.display_name.trim());
+              }
+            }
+          }
+
           const mediaById = new Map<string, FfmpegMediaAsset>();
           await mapPool([...assets.values()], 4, async (asset) => {
             if (!asset.r2_key || (asset.kind !== "photo" && asset.kind !== "video")) return;
@@ -234,6 +249,7 @@ export async function runEditor(
               filePath,
               aspect: aspects.get(asset.id),
               focus: focusById.get(asset.id),
+              authorName: showAuthors ? (authorById.get(asset.uploaded_by) ?? null) : null,
             });
           });
 

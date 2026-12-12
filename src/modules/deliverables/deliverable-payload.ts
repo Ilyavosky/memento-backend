@@ -27,6 +27,7 @@ export async function buildDeliverableWithUrl(row: DeliverableRow, includeTimeli
     mimeType: string;
     originalName: string | null;
     contextNote: string | null;
+    authorName: string | null;
     url: string;
   }> = [];
   let musicUrl: string | null = null;
@@ -35,7 +36,12 @@ export async function buildDeliverableWithUrl(row: DeliverableRow, includeTimeli
 
   if (includeTimeline && row.kind === "timeline" && row.status === "ready" && row.r2_key) {
     try {
-      const parsed = JSON.parse((await getObjectBytes(row.r2_key)).toString("utf8")) as ParsedTimeline;
+      const [parsedBytes, workspaceMeta] = await Promise.all([
+        getObjectBytes(row.r2_key),
+        supabaseAdmin.from("workspaces").select("settings").eq("id", row.workspace_id).maybeSingle(),
+      ]);
+      const parsed = JSON.parse(parsedBytes.toString("utf8")) as ParsedTimeline;
+      const showAuthors = Boolean((workspaceMeta.data?.settings as { showAuthors?: boolean } | null)?.showAuthors);
       timelineData = parsed;
       const ids = [
         ...new Set([
@@ -47,13 +53,30 @@ export async function buildDeliverableWithUrl(row: DeliverableRow, includeTimeli
       if (ids.length) {
         const assets = await supabaseAdmin
           .from("assets")
-          .select("id, kind, mime_type, original_name, context_note, r2_key")
+          .select("id, kind, mime_type, original_name, context_note, uploaded_by, r2_key")
           .eq("workspace_id", row.workspace_id)
           .in("id", ids)
           .eq("status", "ready")
           .is("deleted_at", null)
           .not("r2_key", "is", null);
         if (assets.error) throw new Error("No se pudieron recuperar los recuerdos de la timeline");
+
+        const authorById = new Map<string, string>();
+        if (showAuthors) {
+          const uploaderIds = [
+            ...new Set((assets.data ?? []).map((a) => a.uploaded_by as string | null).filter((id): id is string => Boolean(id))),
+          ];
+          if (uploaderIds.length > 0) {
+            const profilesRes = await supabaseAdmin
+              .from("profiles")
+              .select("user_id, display_name")
+              .in("user_id", uploaderIds);
+            for (const p of (profilesRes.data ?? []) as Array<{ user_id: string; display_name: string | null }>) {
+              if (p.display_name?.trim()) authorById.set(p.user_id, p.display_name.trim());
+            }
+          }
+        }
+
         media = await Promise.all(
           (assets.data ?? []).map(async (asset) => ({
             id: asset.id as string,
@@ -61,6 +84,7 @@ export async function buildDeliverableWithUrl(row: DeliverableRow, includeTimeli
             mimeType: asset.mime_type as string,
             originalName: asset.original_name as string | null,
             contextNote: asset.context_note as string | null,
+            authorName: showAuthors ? (authorById.get(asset.uploaded_by as string) ?? null) : null,
             url: await signedDownloadUrl(asset.r2_key as string, READ_URL_TTL_SECONDS),
           })),
         );

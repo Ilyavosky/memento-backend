@@ -16,6 +16,7 @@ export interface CollagePhotoInput {
   bytes: Buffer;
   caption: string;
   chapterIndex: number;
+  authorName?: string | null;
 }
 
 export interface CollageOptions {
@@ -252,6 +253,8 @@ export function buildEditorialCollageSvg(options: CollageOptions): string {
     const maxCaptionChars = Math.max(14, Math.floor((slot.w - 86) / (isScrapbook ? 9.5 : 8.5)));
     const safeCaption = xmlEscape(wrapText(photo.caption || `Capítulo ${index + 1}`, maxCaptionChars, 1)[0] ?? "");
     const expNum = String(index + 1).padStart(2, "0");
+    const authorTag = photo.authorName ? xmlEscape(wrapText(photo.authorName, 16, 1)[0] ?? "") : "";
+    const rightTag = authorTag ? `${authorTag} · #${expNum}` : `#${expNum}`;
 
     const posterHardShadow = isPoster
       ? `<rect x="${slot.x + 8}" y="${slot.y + 8}" width="${slot.w}" height="${slot.h}" rx="${cardRx}" fill="${MEMENTO_PALETTE.ink}"/>`
@@ -269,10 +272,11 @@ export function buildEditorialCollageSvg(options: CollageOptions): string {
 
     const labelElement = isScrapbook
       ? `<text x="${slot.x + pad + 4}" y="${slot.y + slot.h - 17}" fill="${labelColor}" font-family="'${art.handFont}','Caveat',cursive" font-size="${slot.hero ? 26 : 23}" font-weight="700">${safeCaption}</text>
-         <text x="${slot.x + slot.w - pad - 4}" y="${slot.y + slot.h - 19}" text-anchor="end" fill="${mutedColor}" font-family="'${art.monoFont}',monospace" font-size="11" font-weight="700">#${expNum}</text>`
+         <text x="${slot.x + slot.w - pad - 4}" y="${slot.y + slot.h - 19}" text-anchor="end" fill="${mutedColor}" font-family="'${art.monoFont}',monospace" font-size="11" font-weight="700">${rightTag}</text>`
       : `<rect x="${slot.x + pad}" y="${slot.y + slot.h - 28}" width="26" height="16" rx="4" fill="${mutedColor}"/>
          <text x="${slot.x + pad + 13}" y="${slot.y + slot.h - 16}" text-anchor="middle" fill="${textOn(mutedColor)}" font-family="'${art.monoFont}',monospace" font-size="10" font-weight="700">${expNum}</text>
-         <text x="${slot.x + pad + 36}" y="${slot.y + slot.h - 16}" fill="${labelColor}" font-family="'${art.monoFont}','${art.bodyFont}',sans-serif" font-size="12" font-weight="700" letter-spacing="0.4">${safeCaption.toLocaleUpperCase("es")}</text>`;
+         <text x="${slot.x + pad + 36}" y="${slot.y + slot.h - 16}" fill="${labelColor}" font-family="'${art.monoFont}','${art.bodyFont}',sans-serif" font-size="12" font-weight="700" letter-spacing="0.4">${safeCaption.toLocaleUpperCase("es")}</text>
+         ${authorTag ? `<text x="${slot.x + slot.w - pad - 4}" y="${slot.y + slot.h - 16}" text-anchor="end" fill="${mutedColor}" font-family="'${art.monoFont}',monospace" font-size="10.5" font-weight="700">${authorTag}</text>` : ""}`;
 
     cards.push(`<g transform="rotate(${rot} ${cx} ${cy})">
       ${posterHardShadow}

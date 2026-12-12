@@ -14,6 +14,7 @@ export interface AlbumCoverOptions {
   title: string;
   tone: Tone;
   coverPhoto: { mimeType: string; bytes: Buffer };
+  coverAuthor?: string | null;
   moments: PlanMoment[];
   artDirection?: ArtDirection | null;
   musicBrief?: MusicBrief | null;
@@ -96,6 +97,12 @@ export function buildAlbumCoverSvg(options: AlbumCoverOptions): string {
   <g filter="url(#deep-shadow)">
     <rect x="80" y="116" width="624" height="604" rx="32" fill="#FFFFFF"/>
     <image x="92" y="128" width="600" height="580" preserveAspectRatio="xMidYMid slice" clip-path="url(#cover-photo-clip)" href="${coverUri}"/>
+    ${
+      options.coverAuthor
+        ? `<rect x="110" y="654" width="${Math.min(280, Math.max(130, options.coverAuthor.length * 9 + 72))}" height="34" rx="17" fill="#0C090D" fill-opacity="0.78"/>
+           <text x="128" y="676" fill="#FFFFFF" font-family="'${art.monoFont}',monospace" font-size="12.5" font-weight="700">FOTO · ${xmlEscape(options.coverAuthor.slice(0, 22).toLocaleUpperCase("es"))}</text>`
+        : ""
+    }
   </g>
 
   <!-- Handwritten Edition Tag -->

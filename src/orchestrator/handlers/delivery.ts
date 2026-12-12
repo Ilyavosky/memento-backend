@@ -120,13 +120,30 @@ async function createCollageAndCover(
 
   const { data, error } = await supabaseAdmin
     .from("assets")
-    .select("id, mime_type, r2_key, original_name, size_bytes")
+    .select("id, mime_type, r2_key, original_name, size_bytes, uploaded_by")
     .eq("workspace_id", ctx.workspace.id)
     .eq("kind", "photo")
     .in("id", mediaIds)
     .is("deleted_at", null)
     .not("r2_key", "is", null);
   if (error) throw new Error(`No se pudieron cargar las fotos para el collage: ${error.message}`);
+
+  const showAuthors = ctx.workspace.settings.showAuthors === true;
+  const authorById = new Map<string, string>();
+  if (showAuthors) {
+    const uploaderIds = [
+      ...new Set((data ?? []).map((row) => row.uploaded_by as string | null).filter((id): id is string => Boolean(id))),
+    ];
+    if (uploaderIds.length > 0) {
+      const profilesRes = await supabaseAdmin
+        .from("profiles")
+        .select("user_id, display_name")
+        .in("user_id", uploaderIds);
+      for (const p of (profilesRes.data ?? []) as Array<{ user_id: string; display_name: string | null }>) {
+        if (p.display_name?.trim()) authorById.set(p.user_id, p.display_name.trim());
+      }
+    }
+  }
 
   const rowById = new Map((data ?? []).map((row) => [row.id as string, row]));
   const art = resolveArtDirection(plan.tone, plan.design.artDirection);
@@ -150,7 +167,8 @@ async function createCollageAndCover(
     const bytes = stripImageMetadata(mimeType, await getObjectBytes(row.r2_key as string));
     if (totalBytes + bytes.length > 50 * 1024 * 1024) continue;
     const meta = photoMetaById.get(id) ?? { caption: `Capítulo ${photos.length + 1}`, chapterIndex: photos.length };
-    photos.push({ id, mimeType, bytes, caption: meta.caption, chapterIndex: meta.chapterIndex });
+    const authorName = showAuthors ? (authorById.get(row.uploaded_by as string) ?? null) : null;
+    photos.push({ id, mimeType, bytes, caption: meta.caption, chapterIndex: meta.chapterIndex, authorName });
     totalBytes += bytes.length;
   }
   if (photos.length === 0) return null;
@@ -232,6 +250,7 @@ async function createCollageAndCover(
       title: plan.title,
       tone: plan.tone,
       coverPhoto: { mimeType: coverSource.mimeType, bytes: coverSource.bytes },
+      coverAuthor: showAuthors ? (coverSource.authorName ?? null) : null,
       moments: plan.moments,
       artDirection: art,
       musicBrief: plan.design.music?.brief ?? null,

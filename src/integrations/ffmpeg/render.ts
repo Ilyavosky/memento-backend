@@ -26,6 +26,7 @@ export interface FfmpegMediaAsset {
   filePath: string;
   aspect?: number;
   focus?: { x: number; y: number };
+  authorName?: string | null;
 }
 
 export interface FfmpegVoiceoverInput {
@@ -280,6 +281,7 @@ function renderPolaroidBackdropPng(
   chapterTitle: string,
   handwrittenNote: string,
   art: ArtDirection,
+  authorName?: string | null,
 ): Buffer {
   const isFilm = art.style === "film35mm";
   const bg = isFilm ? "#120F14" : art.canvasColor;
@@ -328,6 +330,11 @@ function renderPolaroidBackdropPng(
       <rect x="${geom.frameX}" y="${geom.frameY}" width="${geom.frameW}" height="${geom.frameH}" rx="22" fill="#FFFFFF" stroke="#0C090D" stroke-opacity="0.08" stroke-width="2"/>
       <rect x="${geom.photoX}" y="${geom.photoY}" width="${geom.photoW}" height="${geom.photoH}" rx="12" fill="#0C090D"/>
       <text x="${geom.photoX + 8}" y="${geom.frameY + geom.frameH - Math.round((geom.frameH - geom.photoH) * 0.28)}" fill="${MEMENTO_PALETTE.ink}" font-family="'${art.handFont}','Caveat',cursive" font-size="${Math.round(width * 0.05)}" font-weight="700">${note}</text>
+      ${
+        authorName
+          ? `<text x="${geom.photoX + geom.photoW - 8}" y="${geom.frameY + geom.frameH - Math.round((geom.frameH - geom.photoH) * 0.28)}" text-anchor="end" fill="${MEMENTO_PALETTE.ink}" fill-opacity="0.62" font-family="'${art.monoFont}',monospace" font-size="${Math.max(12, Math.round(width * 0.018))}" font-weight="700">POR ${xmlEscape(authorName.slice(0, 18).toLocaleUpperCase("es"))}</text>`
+          : ""
+      }
     </g>
 
     <!-- Decorative Washi Tape at top of Polaroid -->
@@ -347,6 +354,7 @@ function renderFullBleedHudPng(
   totalChapters: number,
   chapterTitle: string,
   art: ArtDirection,
+  authorName?: string | null,
 ): Buffer {
   const barW = Math.round(width * 0.88);
   const barX = Math.round((width - barW) / 2);
@@ -375,6 +383,12 @@ function renderFullBleedHudPng(
     <rect x="${barX}" y="64" width="${pillW}" height="36" rx="18" fill="#0C090D" fill-opacity="0.62" stroke="#FFFFFF" stroke-opacity="0.28" stroke-width="1.2"/>
     <circle cx="${barX + 18}" cy="82" r="5" fill="${art.secondaryAccent}"/>
     <text x="${barX + 32}" y="87" fill="#FFFFFF" font-family="'${art.monoFont}',monospace" font-size="13" font-weight="700" letter-spacing="1">${String(chapterIndex + 1).padStart(2, "0")}/${String(totalChapters).padStart(2, "0")} · ${label}</text>
+    ${
+      authorName
+        ? `<rect x="${barX}" y="110" width="${Math.min(barW, Math.max(120, authorName.length * 8.5 + 64))}" height="28" rx="14" fill="#0C090D" fill-opacity="0.56" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="1"/>
+           <text x="${barX + 16}" y="128" fill="#F9C22E" font-family="'${art.monoFont}',monospace" font-size="11.5" font-weight="700" letter-spacing="0.8">FOTO · ${xmlEscape(authorName.slice(0, 22).toLocaleUpperCase("es"))}</text>`
+        : ""
+    }
 
     ${sticker ? `<g transform="translate(${width - barX - 66} 60) rotate(8)"><circle cx="32" cy="32" r="34" fill="#FFFFFF" fill-opacity="0.92"/><g transform="translate(4 4) scale(0.7)">${sticker.svgMarkup}</g></g>` : ""}
   </svg>`;
@@ -634,6 +648,7 @@ export async function renderVideoWithFfmpeg(input: FfmpegRenderInput): Promise<F
             moment.title,
             handwrittenNote,
             art,
+            asset.authorName,
           );
           const backdropPath = join(workDir, `backdrop-${mIdx}-${aIdx}.png`);
           await writeFile(backdropPath, backdropPng);
@@ -665,7 +680,7 @@ export async function renderVideoWithFfmpeg(input: FfmpegRenderInput): Promise<F
           }
 
           if (!isBurst) {
-            const hudPng = renderFullBleedHudPng(width, height, mIdx, totalMoments, moment.title, art);
+            const hudPng = renderFullBleedHudPng(width, height, mIdx, totalMoments, moment.title, art, asset.authorName);
             const hudPath = join(workDir, `hud-${mIdx}-${aIdx}.png`);
             await writeFile(hudPath, hudPng);
             sliceInputs.push("-loop", "1", "-t", eachDur.toFixed(3), "-i", hudPath);

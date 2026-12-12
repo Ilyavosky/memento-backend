@@ -10,6 +10,7 @@ export const settingsSchema = z
     maxPhotosPerMember: z.number().int().min(1).max(20).optional(),
     showDates: z.boolean().optional(),
     showLocations: z.boolean().optional(),
+    showAuthors: z.boolean().optional(),
     orientation: z.enum(["vertical", "horizontal", "square"]).optional(),
     maxDurationSeconds: z.number().int().min(10).max(300).optional(),
     music: z.enum(["auto", "off"]).optional(),

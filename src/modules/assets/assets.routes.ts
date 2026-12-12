@@ -342,14 +342,27 @@ assetsRouter.get(
     const { data, error } = assetsResult;
     const workspaceSettings = (workspaceMeta.data?.settings ?? {}) as WorkspaceSettings;
     const assetLocations = workspaceSettings.showLocations ? (workspaceSettings.assetLocations ?? {}) : {};
-    const memberVisibleData = access.role === "contributor"
+    const memberVisibleData = (access.role === "contributor"
       ? (data ?? []).filter((asset) => asset.uploaded_by === auth.userId)
-      : data;
+      : (data ?? [])) as AssetRow[];
     raise(error, { status: 500, code: "asset_list_failed", message: "No se pudieron leer los archivos" });
 
+    const uploaderIds = [...new Set(memberVisibleData.map((asset) => asset.uploaded_by).filter(Boolean))];
+    const authorById = new Map<string, string>();
+    if (uploaderIds.length > 0) {
+      const profilesRes = await supabaseAdmin
+        .from("profiles")
+        .select("user_id, display_name")
+        .in("user_id", uploaderIds);
+      for (const row of (profilesRes.data ?? []) as Array<{ user_id: string; display_name: string | null }>) {
+        if (row.display_name?.trim()) authorById.set(row.user_id, row.display_name.trim());
+      }
+    }
+
     const assets = await Promise.all(
-      ((memberVisibleData ?? []) as AssetRow[]).map(async (asset) => ({
+      memberVisibleData.map(async (asset) => ({
         ...asset,
+        authorName: authorById.get(asset.uploaded_by) ?? null,
         location: assetLocations[asset.id] ?? null,
         url:
           asset.r2_key && asset.status !== "pending"

@@ -17,6 +17,7 @@ export interface WorkspaceSettings {
   maxPhotosPerMember?: number;
   showDates?: boolean;
   showLocations?: boolean;
+  showAuthors?: boolean;
   orientation?: Orientation;
   maxDurationSeconds?: number;
   music?: "auto" | "off";
