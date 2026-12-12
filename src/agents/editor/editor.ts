@@ -173,9 +173,13 @@ export async function runEditor(
         const asset = sourceFor(mediaId);
         return { kind: asset.kind as "photo" | "video", src: `r2://${asset.r2_key}`, ...describe(mediaId) };
       };
+      const brandMarkUrl = env.APP_URL.startsWith("https://")
+        ? `${env.APP_URL.replace(/\/$/, "")}/assets/brand/memento-mark.png`
+        : undefined;
       const baseOptions = {
         title: plan.title,
         closingText: CLOSING_TEXT,
+        brandMarkUrl,
         resolution: env.SHOTSTACK_RESOLUTION,
         stackLayout: env.LAYOUT_STACK,
         tone: plan.tone,

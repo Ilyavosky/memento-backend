@@ -1,8 +1,10 @@
 import type { ArtDirection, MusicBrief, PlanMoment } from "../db/mongo-types.js";
 import type { Tone } from "../types/db.js";
 import {
+  MEMENTO_MARK_ASPECT,
   MEMENTO_PALETTE,
   buildEmbeddedFontCss,
+  renderMementoMarkSvg,
   resolveArtDirection,
   wrapText,
   xmlEscape,
@@ -77,14 +79,18 @@ export function buildAlbumCoverSvg(options: AlbumCoverOptions): string {
     <circle cx="0" cy="0" r="145" fill="none" stroke="#FFFFFF" stroke-opacity="0.07" stroke-width="1.5"/>
     <circle cx="0" cy="0" r="106" fill="${art.primaryAccent}"/>
     <circle cx="0" cy="0" r="92" fill="none" stroke="${art.secondaryAccent}" stroke-width="3" stroke-dasharray="6 6"/>
-    <text x="0" y="-26" text-anchor="middle" fill="${vinylLabelText}" font-family="'${art.monoFont}',monospace" font-size="13" font-weight="700" letter-spacing="2">MEMENTO LP</text>
-    <text x="0" y="42" text-anchor="middle" fill="${vinylLabelText}" font-family="'${art.monoFont}',monospace" font-size="14" font-weight="700">${xmlEscape(bpm)}</text>
+    <rect x="-26" y="-64" width="52" height="34" rx="10" fill="#FFFFFF" fill-opacity="0.95"/>
+    ${renderMementoMarkSvg(-17.5, -58, 22)}
+    <text x="0" y="48" text-anchor="middle" fill="${vinylLabelText}" font-family="'${art.monoFont}',monospace" font-size="13.5" font-weight="700">${xmlEscape(bpm)}</text>
     <circle cx="0" cy="0" r="16" fill="#0C090D" stroke="#FFFFFF" stroke-opacity="0.3" stroke-width="2"/>
   </g>
 
-  <!-- Top Masthead -->
-  <text x="92" y="84" fill="${art.secondaryAccent}" font-family="'${art.monoFont}',monospace" font-size="15" font-weight="700" letter-spacing="2.8">MEMENTO · ORIGINAL SOUNDTRACK</text>
-  <rect x="92" y="96" width="84" height="5" rx="2.5" fill="${art.primaryAccent}"/>
+  <!-- Top Masthead (Official Memento Brand Mark) -->
+  <g>
+    ${renderMementoMarkSvg(92, 54, 30)}
+    <text x="${92 + Math.round(30 * MEMENTO_MARK_ASPECT) + 12}" y="77" fill="#FFFFFF" font-family="'${art.bodyFont}','Plus Jakarta Sans',sans-serif" font-size="25" font-weight="700" letter-spacing="-0.6">memento</text>
+    <text x="${92 + Math.round(30 * MEMENTO_MARK_ASPECT) + 144}" y="76" fill="${art.secondaryAccent}" font-family="'${art.monoFont}',monospace" font-size="14" font-weight="700" letter-spacing="2.2">· ORIGINAL SOUNDTRACK</text>
+  </g>
 
   <!-- Hero Album Artwork Card -->
   <g filter="url(#deep-shadow)">

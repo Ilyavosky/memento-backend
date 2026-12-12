@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildEditorialCollageSvg } from "../src/lib/collage-generator.js";
 import { buildAlbumCoverSvg } from "../src/lib/cover-generator.js";
-import { defaultArtDirection, renderSvgToPng, sanitizeStickerMarkup } from "../src/lib/visual-theme.js";
+import { defaultArtDirection, getBrandMarkDataUri, renderSvgToPng, sanitizeStickerMarkup } from "../src/lib/visual-theme.js";
 import type { PlanMoment } from "../src/db/mongo-types.js";
 
 // Tiny valid 1x1 PNG buffer
@@ -36,7 +36,10 @@ describe("editorial collage and cover generators", () => {
       expect(svg).toContain("<svg");
       expect(svg).toContain("Un viaje inolvidable");
       expect(svg).toContain("@font-face");
-      expect((svg.match(/<image /g) ?? []).length).toBe(count);
+      const brandUri = getBrandMarkDataUri();
+      expect(brandUri).toBeTruthy();
+      expect(svg).toContain(brandUri!);
+      expect((svg.match(/<image /g) ?? []).length).toBe(count + 1);
     }
   });
 

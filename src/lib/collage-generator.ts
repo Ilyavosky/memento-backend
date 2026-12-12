@@ -1,8 +1,10 @@
 import type { ArtDirection, PlanMoment } from "../db/mongo-types.js";
 import type { Tone } from "../types/db.js";
 import {
+  MEMENTO_MARK_ASPECT,
   MEMENTO_PALETTE,
   buildEmbeddedFontCss,
+  renderMementoMarkSvg,
   resolveArtDirection,
   wrapText,
   xmlEscape,
@@ -367,12 +369,11 @@ export function buildEditorialCollageSvg(options: CollageOptions): string {
   ${bgDecor}
   ${isFilm ? renderFilmSprockets(width, height) : ""}
 
-  <!-- Top Editorial Masthead -->
+  <!-- Top Editorial Masthead (Official Memento Brand Mark) -->
   <g>
-    <rect x="${sideMargin}" y="48" width="14" height="36" rx="7" fill="${art.primaryAccent}"/>
-    <rect x="${sideMargin + 19}" y="58" width="10" height="26" rx="5" fill="${art.secondaryAccent}"/>
-    <text x="${sideMargin + 40}" y="76" fill="${MEMENTO_PALETTE.ink}" font-family="'${art.displayFont}','Syne',sans-serif" font-size="30" font-weight="800" letter-spacing="-0.5">MEMENTO</text>
-    <text x="${sideMargin + 40}" y="98" fill="${MEMENTO_PALETTE.ink}" fill-opacity="0.58" font-family="'${art.monoFont}',monospace" font-size="11.5" font-weight="700" letter-spacing="1.6">${moodTag} · EDICIÓN EDITORIAL</text>
+    ${renderMementoMarkSvg(sideMargin, 48, 36)}
+    <text x="${sideMargin + Math.round(36 * MEMENTO_MARK_ASPECT) + 14}" y="76" fill="${MEMENTO_PALETTE.ink}" font-family="'${art.bodyFont}','Plus Jakarta Sans',sans-serif" font-size="31" font-weight="700" letter-spacing="-0.8">memento</text>
+    <text x="${sideMargin + Math.round(36 * MEMENTO_MARK_ASPECT) + 14}" y="99" fill="${MEMENTO_PALETTE.ink}" fill-opacity="0.58" font-family="'${art.monoFont}',monospace" font-size="11.5" font-weight="700" letter-spacing="1.6">${moodTag} · EDICIÓN EDITORIAL</text>
 
     <rect x="${width - sideMargin - 246}" y="52" width="246" height="44" rx="22" fill="${art.secondaryAccent}" stroke="${MEMENTO_PALETTE.ink}" stroke-width="${isPoster ? 2.5 : 1.5}"/>
     <text x="${width - sideMargin - 123}" y="79" text-anchor="middle" fill="${textOn(art.secondaryAccent)}" font-family="'${art.monoFont}',monospace" font-size="13" font-weight="700" letter-spacing="1">${xmlEscape(badgePill)}</text>

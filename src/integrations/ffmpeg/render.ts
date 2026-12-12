@@ -6,7 +6,10 @@ import { promisify } from "node:util";
 import { env } from "../../config/env.js";
 import type { ArtDirection, DesignTransition, PlanDesign, PlanMoment } from "../../db/mongo-types.js";
 import {
+  MEMENTO_MARK_ASPECT,
   MEMENTO_PALETTE,
+  renderMementoLockupSvg,
+  renderMementoMarkSvg,
   renderSvgToPng,
   resolveArtDirection,
   wrapText,
@@ -174,7 +177,7 @@ function renderIntroOverlayPng(
     })
     .join("");
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
     <defs>
       <linearGradient id="vig" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stop-color="#0C090D" stop-opacity="0.58"/>
@@ -186,9 +189,7 @@ function renderIntroOverlayPng(
       </filter>
     </defs>
     <rect width="${width}" height="${height}" fill="url(#vig)"/>
-    <rect x="${padX}" y="${Math.round(height * 0.08)}" width="12" height="32" rx="6" fill="${art.primaryAccent}"/>
-    <rect x="${padX + 17}" y="${Math.round(height * 0.08) + 8}" width="9" height="24" rx="4.5" fill="${art.secondaryAccent}"/>
-    <text x="${padX + 36}" y="${Math.round(height * 0.08) + 25}" fill="#FFFFFF" font-family="'${art.displayFont}','Syne',sans-serif" font-size="24" font-weight="800" letter-spacing="1">MEMENTO</text>
+    ${renderMementoLockupSvg({ x: padX, y: Math.round(height * 0.08), markHeight: 28, wordmarkColor: "#FFFFFF", wordmarkFont: art.bodyFont })}
     <text x="${width - padX}" y="${Math.round(height * 0.08) + 23}" text-anchor="end" fill="#F9C22E" font-family="'${art.monoFont}',monospace" font-size="14" font-weight="700" letter-spacing="1.4">${momentCount} CAPÍTULOS${bpm ? ` · ${bpm} BPM` : ""}</text>
 
     <rect x="${Math.round(width / 2 - Math.min(width - 64, Math.max(260, subtitle.length * 10.5 + 48)) / 2)}" y="${centerY - 84}" width="${Math.min(width - 64, Math.max(260, subtitle.length * 10.5 + 48))}" height="36" rx="18" fill="${art.primaryAccent}"/>
@@ -218,7 +219,7 @@ function renderOutroOverlayPng(
   const titleLines = wrapText(title, 22, 2).map(xmlEscape);
   const cy = Math.round(height * 0.46);
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}">
     <rect width="${width}" height="${height}" fill="#0C090D" fill-opacity="0.78"/>
     <circle cx="${Math.round(width * 0.18)}" cy="${Math.round(height * 0.22)}" r="${Math.round(width * 0.24)}" fill="${art.primaryAccent}" fill-opacity="0.22"/>
     <circle cx="${Math.round(width * 0.84)}" cy="${Math.round(height * 0.76)}" r="${Math.round(width * 0.22)}" fill="${art.tertiaryAccent}" fill-opacity="0.2"/>
@@ -228,7 +229,8 @@ function renderOutroOverlayPng(
     </text>
     <rect x="${Math.round(width / 2 - 148)}" y="${cy + titleLines.length * Math.round(width * 0.075) + 28}" width="296" height="46" rx="23" fill="${art.secondaryAccent}"/>
     <text x="${width / 2}" y="${cy + titleLines.length * Math.round(width * 0.075) + 57}" text-anchor="middle" fill="${inkOn(art.secondaryAccent)}" font-family="'${art.monoFont}',monospace" font-size="16" font-weight="700" letter-spacing="1.4">${xmlEscape(closingText.toLocaleUpperCase("es"))}</text>
-    <text x="${width / 2}" y="${height - 72}" text-anchor="middle" fill="#FFFFFF" fill-opacity="0.65" font-family="'${art.monoFont}',monospace" font-size="13" font-weight="700" letter-spacing="1.5">${momentCount} CAPÍTULOS · RECUERDOS COMPARTIDOS</text>
+    ${renderMementoLockupSvg({ x: Math.round(width / 2), y: height - 132, markHeight: 28, wordmarkColor: "#FFFFFF", wordmarkFont: art.bodyFont, centered: true })}
+    <text x="${width / 2}" y="${height - 68}" text-anchor="middle" fill="#FFFFFF" fill-opacity="0.65" font-family="'${art.monoFont}',monospace" font-size="13" font-weight="700" letter-spacing="1.5">${momentCount} CAPÍTULOS · RECUERDOS COMPARTIDOS</text>
   </svg>`;
   return renderSvgToPng(svg, width);
 }
@@ -394,7 +396,6 @@ function renderKineticCaptionPng(
   const fontSize = Math.round((width > 900 ? 38 : 34) * (lines.length > 1 ? 0.95 : 1.06));
   const lineH = Math.round(fontSize * 1.24);
   const accent = chunkIndex % 2 === 0 ? art.secondaryAccent : art.primaryAccent;
-  const accentInk = inkOn(accent);
   const tilt = chunkIndex % 2 === 0 ? -1.4 : 1.2;
 
   const ribbonFill = onLightCanvas ? "#FFFFFF" : "#0C090D";
@@ -435,7 +436,7 @@ function renderKineticCaptionPng(
   const boxH = lines.length > 1 ? 128 : 88;
   const boxY = lines.length > 1 ? 40 : 60;
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${cardW}" height="${cardH}" viewBox="0 0 ${cardW} ${cardH}">
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${cardW}" height="${cardH}" viewBox="0 0 ${cardW} ${cardH}">
     <defs>
       <filter id="cap-shadow" x="-15%" y="-20%" width="130%" height="150%">
         <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0C090D" flood-opacity="0.34"/>
@@ -450,9 +451,10 @@ function renderKineticCaptionPng(
       <circle cx="40" cy="${boxY + 22}" r="6" fill="${accent}"/>
       ${renderedLines}
     </g>
-    <!-- Small crisp brand pill -->
-    <rect x="${cardW - 114}" y="${boxY - 12}" width="80" height="22" rx="11" fill="${accent}"/>
-    <text x="${cardW - 74}" y="${boxY + 3}" text-anchor="middle" fill="${accentInk}" font-family="'${art.monoFont}',monospace" font-size="10.5" font-weight="700" letter-spacing="1">MEMENTO</text>
+    <!-- Crisp official Memento brand pill -->
+    <rect x="${cardW - 134}" y="${boxY - 14}" width="102" height="26" rx="13" fill="#FFFFFF" stroke="#0C090D" stroke-opacity="0.14" stroke-width="1.2"/>
+    ${renderMementoMarkSvg(cardW - 124, boxY - 8, 14)}
+    <text x="${cardW - 124 + Math.round(14 * MEMENTO_MARK_ASPECT) + 6}" y="${boxY + 3}" fill="#0C090D" font-family="'${art.bodyFont}','Plus Jakarta Sans',sans-serif" font-size="12" font-weight="700" letter-spacing="-0.2">memento</text>
   </svg>`;
   return renderSvgToPng(svg, cardW);
 }

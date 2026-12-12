@@ -19,7 +19,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY assets/fonts ./assets/fonts
-COPY assets/fonts ./assets/fonts
+COPY assets/brand ./assets/brand
 
 USER node
 EXPOSE 3000

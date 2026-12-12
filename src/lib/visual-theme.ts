@@ -305,6 +305,72 @@ export const DEFAULT_STICKERS: Record<Tone, BespokeSticker[]> = {
 let cachedFontsDir: string | null | undefined;
 let cachedFontFiles: string[] | null = null;
 const fontBase64Cache = new Map<string, string>();
+let cachedBrandMarkDataUri: string | null | undefined;
+
+export const MEMENTO_MARK_ASPECT = 144 / 91;
+
+export function resolveBrandMarkPath(): string | null {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    resolve(here, "../../assets/brand/memento-mark.png"),
+    resolve(process.cwd(), "assets/brand/memento-mark.png"),
+    resolve(process.cwd(), "memento-backend/assets/brand/memento-mark.png"),
+    resolve(process.cwd(), "../Memento-frontend/public/assets/brand/memento-mark.png"),
+  ];
+  for (const filePath of candidates) {
+    if (existsSync(filePath)) return filePath;
+  }
+  return null;
+}
+
+export function getBrandMarkDataUri(): string | null {
+  if (cachedBrandMarkDataUri !== undefined) return cachedBrandMarkDataUri;
+  const filePath = resolveBrandMarkPath();
+  if (!filePath) {
+    cachedBrandMarkDataUri = null;
+    return null;
+  }
+  cachedBrandMarkDataUri = `data:image/png;base64,${readFileSync(filePath).toString("base64")}`;
+  return cachedBrandMarkDataUri;
+}
+
+export function renderMementoMarkSvg(x: number, y: number, height: number): string {
+  const uri = getBrandMarkDataUri();
+  const width = Math.round(height * MEMENTO_MARK_ASPECT);
+  if (uri) {
+    return `<image x="${x}" y="${y}" width="${width}" height="${height}" preserveAspectRatio="xMidYMid meet" href="${uri}"/>`;
+  }
+  // Vector fallback faithful to the official tricolor Memento mark (144x91 viewBox)
+  const sx = (width / 144).toFixed(4);
+  const sy = (height / 91).toFixed(4);
+  return `<g transform="translate(${x} ${y}) scale(${sx} ${sy})">
+    <path d="M2 62 V38 C2 16 20 2 44 2 C58 2 69 7 76 16 C83 7 95 2 109 2 C131 2 142 17 142 38 V89 H118 V40 C118 28 111 21 100 21 C88 21 80 28 80 41 V54 L65 68 V41 C65 28 57 21 46 21 C34 21 26 28 26 40 V46 L2 62 Z" fill="#E01A4F"/>
+    <path d="M2 75 L46 33 V64 C46 78 36 89 22 89 H2 Z" fill="#53B3CB"/>
+    <path d="M65 73 L100 35 V64 C100 78 90 89 76 89 H65 Z" fill="#F9C22E"/>
+  </g>`;
+}
+
+export function renderMementoLockupSvg(options: {
+  x: number;
+  y: number;
+  markHeight: number;
+  wordmarkColor: string;
+  wordmarkFont?: string;
+  centered?: boolean;
+}): string {
+  const { x, y, markHeight, wordmarkColor, wordmarkFont = "Plus Jakarta Sans", centered = false } = options;
+  const markW = Math.round(markHeight * MEMENTO_MARK_ASPECT);
+  const gap = Math.round(markHeight * 0.34);
+  const fontSize = Math.round(markHeight * 0.88);
+  const approxWordW = Math.round(fontSize * 4.45);
+  const totalW = markW + gap + approxWordW;
+  const startX = centered ? Math.round(x - totalW / 2) : x;
+  const textY = Math.round(y + markHeight * 0.78);
+  return `<g>
+    ${renderMementoMarkSvg(startX, y, markHeight)}
+    <text x="${startX + markW + gap}" y="${textY}" fill="${wordmarkColor}" font-family="'${wordmarkFont}','Plus Jakarta Sans',sans-serif" font-size="${fontSize}" font-weight="700" letter-spacing="-0.6">memento</text>
+  </g>`;
+}
 
 export function resolveFontsDir(): string | null {
   if (cachedFontsDir !== undefined) return cachedFontsDir;

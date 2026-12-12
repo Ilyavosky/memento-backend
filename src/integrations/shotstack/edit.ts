@@ -20,6 +20,7 @@ export interface MusicInput {
 export interface BuildEditOptions {
   title?: string;
   closingText?: string;
+  brandMarkUrl?: string;
   music?: MusicInput;
   resolution?: RenderResolution;
   stackLayout?: boolean;
@@ -600,6 +601,18 @@ export function buildEdit(
       });
     }
     textClips.push(cardTextClip(closing, closeStart + 0.2, timeline.outroSeconds - 0.4, orientation, scale, 44, "600", tone));
+    if (options.brandMarkUrl) {
+      textClips.push({
+        asset: { type: "image", src: options.brandMarkUrl },
+        start: round(closeStart + 0.2),
+        length: round(timeline.outroSeconds - 0.4),
+        fit: "none",
+        scale: orientation === "horizontal" ? 0.52 : 0.6,
+        position: "center",
+        offset: { x: 0, y: 0.16 },
+        transition: { in: "fade", out: "fade" },
+      });
+    }
   }
 
   const cleaned = (clips: Clip[]): Clip[] =>
