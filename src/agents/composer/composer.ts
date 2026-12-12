@@ -6,6 +6,8 @@ import { storyPlans } from "../../db/repositories.js";
 import type { MusicBrief, PlanDesign, PlanMoment, PlanMusic, StoryPlanDoc } from "../../db/mongo-types.js";
 import { generateJson } from "../../integrations/gemini/client.js";
 import { generateMusic } from "../../integrations/gemini/music.js";
+import { GeminiError } from "../../integrations/gemini/client.js";
+import { generateStabilityMusic } from "../../integrations/stability/music.js";
 import { layoutTimeline } from "../../integrations/shotstack/edit.js";
 import { headObject, putObject } from "../../integrations/storage/r2.js";
 import type { JobContext } from "../../orchestrator/context.js";
@@ -243,15 +245,29 @@ export async function ensureMusic(
           break;
         } catch (err) {
           lastError = err;
-          console.error(`music generation failed with ${model}`, err);
+          console.warn(`music generation unavailable with ${model}: ${err instanceof Error ? err.message.slice(0, 240) : "unknown error"}`);
+          if (err instanceof GeminiError && !err.retryable) break;
+        }
+      }
+      if (!generated && env.STABILITY_API_KEY) {
+        try {
+          generated = await generateStabilityMusic(prompt, totalSeconds);
+          used = "stability:stable-audio-2.5";
+        } catch (err) {
+          lastError = err;
+          console.warn(`music generation unavailable with Stable Audio: ${err instanceof Error ? err.message.slice(0, 240) : "unknown error"}`);
         }
       }
       if (!generated) {
+        const quotaExceeded = lastError instanceof GeminiError && lastError.code === "quota_exceeded";
+        const detail = lastError instanceof Error ? lastError.message.slice(0, 240) : "provider unavailable";
         return {
           value: null,
           skipped: true,
-          output: { error: lastError instanceof Error ? lastError.message.slice(0, 300) : "sin detalle" },
-          doneMessage: "No se pudo generar la musica, el video saldra sin banda sonora",
+          output: { reason: quotaExceeded ? "quota_exceeded" : "provider_unavailable" },
+          doneMessage: !env.STABILITY_API_KEY && quotaExceeded
+            ? "Se agotó la cuota de Lyria. Configura STABILITY_API_KEY para usar Stable Audio como respaldo, o agrega una pista con MUSIC_R2_KEY/MUSIC_URL."
+            : `No se pudo generar la banda sonora: ${detail}. Revisa STABILITY_API_KEY o agrega una pista con MUSIC_R2_KEY/MUSIC_URL.`,
         };
       }
 

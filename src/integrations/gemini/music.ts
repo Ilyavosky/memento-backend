@@ -58,8 +58,14 @@ async function callOnce(model: string, prompt: string): Promise<GeneratedMusic> 
     },
   );
   if (!response.ok) {
-    const body = (await response.text()).slice(0, 300);
-    throw new GeminiError(`Lyria respondio ${response.status}: ${body}`, response.status === 429 || response.status >= 500);
+    const body = await response.text();
+    const quotaExceeded = response.status === 429 && /exceeded your current quota|quota exceeded|resource_exhausted|billing/i.test(body);
+    const summary = body.replace(/\s+/g, " ").slice(0, 300);
+    throw new GeminiError(
+      `Lyria respondio ${response.status}: ${summary}`,
+      !quotaExceeded && (response.status === 429 || response.status >= 500),
+      quotaExceeded ? "quota_exceeded" : undefined,
+    );
   }
   return parseMusicResponse((await response.json()) as MusicResponse);
 }

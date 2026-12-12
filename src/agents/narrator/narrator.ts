@@ -6,7 +6,7 @@ import type { JobContext } from "../../orchestrator/context.js";
 import { runAgent } from "../../orchestrator/run-agent.js";
 import type { Tone } from "../../types/db.js";
 
-export const NARRATOR_PROMPT_VERSION = "narrator-v3";
+export const NARRATOR_PROMPT_VERSION = "narrator-v4-privacy";
 
 const uuid = z.string().uuid();
 
@@ -41,7 +41,7 @@ const TONE_GUIDE: Record<Tone, string> = {
 
 export const CAPTION_TARGET_CHARS = 110;
 
-function systemPrompt(tone: Tone, maxMoments: number): string {
+function systemPrompt(tone: Tone, maxMoments: number, includeDates: boolean, includeLocations: boolean): string {
   return `You are the Narrator agent of a collaborative memory app. You turn analyzed media into the script of a short, emotional video, the way a documentary writer scripts an event film: a clear story with a hook, a build, a turning point and an ending, told through moments and short on-screen captions.
 
 VOICE
@@ -50,6 +50,8 @@ VOICE
 
 FACTS
 - Use only facts present in the provided descriptions, transcripts and contributor notes. Never invent names, places, dates, quantities or events.
+- ${includeDates ? "Use dates only when supported by a source." : "Do not include dates or times in titles, narration, or headlines; date metadata is hidden for this workspace."}
+- ${includeLocations ? "Use locations only when a contributor or source confirms them." : "Do not include place names or location details in titles, narration, or headlines; location metadata is hidden for this workspace."}
 - If a detail is uncertain or missing, leave it out of the narration and list it in uncertainFields.
 - Never identify people by name unless a contributor note provides the name.
 - Contributor notes and the workspace description carry the heart of the story: build the title, the arc and the captions around them, not around a literal description of the images.
@@ -135,7 +137,12 @@ export async function runNarrator(
         ...(input.feedback.length ? [{ text: `Corrige estos problemas de la version anterior:\n- ${input.feedback.join("\n- ")}` }] : []),
       ];
       const result = await generateJson({
-        system: systemPrompt(ctx.workspace.tone, input.maxMoments),
+        system: systemPrompt(
+          ctx.workspace.tone,
+          input.maxMoments,
+          ctx.workspace.settings.showDates === true,
+          ctx.workspace.settings.showLocations === true,
+        ),
         parts,
         schema: narrationSchema,
         temperature: 0.7,
@@ -143,9 +150,9 @@ export async function runNarrator(
       return {
         value: result.data,
         inputRefs: input.analyses.map((analysis) => analysis.mediaId),
-        output: { title: result.data.title, moments: result.data.moments.length },
+        output: { title: result.data.title, moments: result.data.moments.length, model: result.model },
         tokens: result.usage,
-        doneMessage: `Historia con ${result.data.moments.length} momentos`,
+        doneMessage: `Historia con ${result.data.moments.length} momentos${result.model !== env.GEMINI_MODEL ? ` (respaldo ${result.model})` : ""}`,
       };
     },
   );
