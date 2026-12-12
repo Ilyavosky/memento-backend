@@ -1,0 +1,1 @@
+{"author":"Equipo Memento","color":"#7c2d12","contributes":{"panel":{"entry":"index.html","size":{"height":760,"width":1100}}},"description":"Tus recuerdos, una sola historia: fotos, videos y voces de tu grupo.","embeds":["memento.myuspot.org"],"id":"memento","name":"Memento","permissions":["open-url"],"schema":1,"sdk":8,"signedInEmbeds":true,"version":"0.1.0"}
