@@ -1,5 +1,6 @@
 import { MongoClient, type Db } from "mongodb";
 import { env } from "../config/env.js";
+import { HttpError } from "../lib/http-error.js";
 
 let client: MongoClient | null = null;
 let connecting: Promise<Db> | null = null;
@@ -28,7 +29,12 @@ export async function getDb(): Promise<Db> {
       } catch (err) {
         connecting = null;
         void next.close().catch(() => undefined);
-        throw new Error("No se pudo conectar con la base de análisis (MongoDB). Comprueba la conexión de Atlas y vuelve a intentarlo.", { cause: err });
+        console.error("mongodb connection failed", err instanceof Error ? err.message : err);
+        throw new HttpError(
+          503,
+          "mongo_unavailable",
+          "No se pudo conectar con la base de análisis (MongoDB). Comprueba la conexión de Atlas y las IPs permitidas, y vuelve a intentarlo.",
+        );
       } finally {
         if (timer) clearTimeout(timer);
       }
