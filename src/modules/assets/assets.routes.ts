@@ -13,7 +13,26 @@ import type { AssetRow, WorkspaceSettings } from "../../types/db.js";
 import { createNoteSchema, createUploadSchema, updateAssetSchema } from "./assets.schemas.js";
 import { enqueueJob, hasActiveContentJobs } from "../../orchestrator/queue.js";
 import { driveConnectionExists } from "../../integrations/drive/client.js";
+import { generateJson } from "../../integrations/gemini/client.js";
+import { env } from "../../config/env.js";
 import { reverseGeocodeGeneralPlace } from "../../lib/geocoding.js";
+import { z } from "zod";
+
+const enhanceRequestSchema = z
+  .object({
+    imageBase64: z.string().min(100).max(450_000),
+    mimeType: z.enum(["image/jpeg", "image/webp", "image/png"]).default("image/jpeg"),
+  })
+  .strict();
+
+const enhanceResponseSchema = z.object({
+  brightness: z.number().min(-25).max(35),
+  contrast: z.number().min(-15).max(30),
+  saturation: z.number().min(-15).max(28),
+  warmth: z.number().min(-20).max(22),
+  shadows: z.number().min(0).max(45),
+  note: z.string().min(4).max(95),
+});
 
 export const assetsRouter = Router({ mergeParams: true });
 
@@ -108,6 +127,36 @@ async function saveAssetLocation(workspaceId: string, assetId: string, location:
     .update({ settings: { ...settings, assetLocations: nextLocations } })
     .eq("id", workspaceId);
 }
+
+assetsRouter.post(
+  "/enhance-hint",
+  requireRole("owner", "editor", "contributor"),
+  handle(async (req, res) => {
+    const body = enhanceRequestSchema.parse(req.body ?? {});
+    if (!env.GEMINI_API_KEY) {
+      res.json({ ai: false, adjustments: null });
+      return;
+    }
+
+    try {
+      const result = await generateJson({
+        system:
+          "You are a subtle portrait & event photo colorist. Inspect the photo and return gentle, natural lighting/tone adjustments (never over-processed or artificial). Keep faces natural. Reply strictly as JSON with Spanish 'note' (max 85 chars) describing what you improved.",
+        parts: [
+          {
+            text: 'Return JSON: {"brightness": -25..35, "contrast": -15..30, "saturation": -15..28, "warmth": -20..22, "shadows": 0..45, "note": "breve resumen en español"}',
+          },
+          { inlineData: { mimeType: body.mimeType, data: body.imageBase64 } },
+        ],
+        schema: enhanceResponseSchema,
+        temperature: 0.2,
+      });
+      res.json({ ai: true, adjustments: result.data });
+    } catch {
+      res.json({ ai: false, adjustments: null });
+    }
+  }),
+);
 
 assetsRouter.post(
   "/uploads",
