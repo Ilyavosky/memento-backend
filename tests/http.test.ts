@@ -103,6 +103,8 @@ describe("http wiring", () => {
     expect(upload.status).toBe(403);
     expect((await call(`/api/workspaces/${WORKSPACE}/jobs`, { method: "POST", token: "good", body: "{}" })).status).toBe(403);
     expect((await call(`/api/workspaces/${WORKSPACE}/invitations`, { method: "POST", token: "good", body: "{}" })).status).toBe(403);
+    expect((await call(`/api/workspaces/${WORKSPACE}/share`, { method: "POST", token: "good", body: "{}" })).status).toBe(403);
+    expect((await call("/api/public/stories/short")).status).toBe(404);
 
     currentRole = "contributor";
     expect((await call(`/api/workspaces/${WORKSPACE}/jobs`, { method: "POST", token: "good", body: "{}" })).status).toBe(403);

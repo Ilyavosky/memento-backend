@@ -21,6 +21,8 @@ export interface WorkspaceSettings {
   maxDurationSeconds?: number;
   music?: "auto" | "off";
   musicPrompt?: string;
+  publicShareEnabled?: boolean;
+  publicShareToken?: string | null;
 }
 
 export interface WorkspaceRow {
