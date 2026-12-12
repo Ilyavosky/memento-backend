@@ -27,6 +27,11 @@ MongoDB:
 
 Cada migración de Mongo es repetible: si la colección existe, actualiza el validador en lugar de fallar.
 
+Si falla la conexión a Atlas, ejecuta `npm run mongo:doctor`. Comprueba DNS,
+TLS con validación de certificados y un `ping` de Mongo, sin cambiar datos ni
+imprimir la URI, los servidores o las credenciales. Lee el mismo `.env` que las
+migraciones y limita el diagnóstico a 30 segundos.
+
 ## Modelo de acceso
 
 Los clientes (rol `authenticated`) solo pueden:
@@ -53,6 +58,10 @@ Funciones solo para `service_role`:
 ## Roles de workspace
 
 `owner` > `editor` > `contributor` > `viewer`. El MVP puede usar solo `owner` y `contributor`. Hay un único `owner` por workspace (índice único parcial). Las invitaciones no pueden crear `owner`.
+
+## Modalidades de aporte
+
+`settings.mode` puede ser `open` o `live` (por defecto `open`). Los eventos `live` requieren `eventStartsAt` y `eventEndsAt` con zona horaria, y aceptan `maxPhotosPerMember` (por defecto 5, máximo 20). La API limita los aportes al horario, solo acepta fotos y aplica la cuota por usuario. Las carpetas `open` siguen aceptando fotos, video, audio y notas. La selección de cámara en el navegador guía la experiencia móvil, pero el servidor no puede verificar que una foto provenga de la cámara.
 
 ## Decisiones y diferencias con la propuesta
 
@@ -103,27 +112,35 @@ Todas las rutas (salvo `/health`) piden `Authorization: Bearer <access_token de 
 | GET, PATCH `/api/auth/me` | autenticado | Perfil propio |
 | POST, GET `/api/workspaces` | autenticado | Crear y listar espacios |
 | GET, PATCH, DELETE `/api/workspaces/:id` | miembro, owner, owner | Leer, editar y borrar un espacio |
-| GET `/api/workspaces/:id/members` | miembro | Miembros con su perfil |
-| PATCH, DELETE `/api/workspaces/:id/members/:userId` | owner (DELETE tambien el propio usuario) | Cambiar rol o quitar |
+| GET `/api/workspaces/:id/members` | owner | Miembros con su perfil |
+| PATCH, DELETE `/api/workspaces/:id/members/:userId` | owner | Cambiar rol o quitar miembro |
 | POST, GET `/api/workspaces/:id/invitations` | owner | Crear (devuelve el token una sola vez) y listar |
 | POST `/api/invitations/accept` | autenticado | Aceptar con `{ token }` |
 | DELETE `/api/invitations/:id` | owner | Revocar |
 | POST `/api/workspaces/:id/assets/uploads` | contributor o mas | Registra el archivo y devuelve la URL firmada de subida |
 | POST `/api/workspaces/:id/assets/:assetId/confirm` | quien subio, owner, editor | Confirma que el objeto existe en R2 |
 | POST `/api/workspaces/:id/assets/notes` | contributor o mas | Nota de texto |
-| GET, PATCH, DELETE `/api/workspaces/:id/assets` | miembro, contributor o mas | Listar con URLs firmadas, editar nota y fecha, borrar |
+| GET `/api/workspaces/:id/assets` | owner, editor, contributor | Listar con URLs firmadas (contributor ve solo sus aportes) |
+| PATCH, DELETE `/api/workspaces/:id/assets/:assetId` | owner/editor o dueño del archivo | Editar contexto y fecha, quitar el recuerdo |
 | POST `/api/workspaces/:id/jobs` | owner, editor | Inicia el pipeline (`stage`: analysis, storyboard o render) |
-| GET `/api/workspaces/:id/jobs`, `/jobs/:jobId`, `/jobs/:jobId/events?after=`, `/jobs/events/feed?after=` | miembro | Progreso y linea de tiempo de los agentes |
-| GET, PATCH `/api/workspaces/:id/story-plan` | miembro, owner o editor | Historia propuesta y su edicion mientras es borrador |
-| POST `/api/workspaces/:id/story-plan/approve` | owner, editor | Aprueba y lanza el render |
+| GET `/api/workspaces/:id/jobs`, `/jobs/:jobId`, `/jobs/:jobId/events?after=` | owner, editor | Progreso y línea de tiempo de los agentes |
+| GET, PATCH `/api/workspaces/:id/story-plan` | owner, editor | Historia propuesta y edición mientras es borrador |
+| POST `/api/workspaces/:id/story-plan/approve` | owner | Aprueba y lanza el render |
 | GET `/api/workspaces/:id/deliverables` | miembro | Entregables con URL firmada |
+| GET `/api/workspaces/:id/deliverables/:deliverableId` | miembro | Entregable, datos de Timeline y medios enlazados |
+| GET, DELETE `/api/workspaces/:id/drive` | owner | Estado y desconexión de Drive |
+| POST `/api/workspaces/:id/drive/connect` | owner | Iniciar OAuth |
+| POST `/api/workspaces/:id/drive/backup` | owner | Programar o reintentar respaldo |
+| GET `/api/drive/oauth/callback` | callback OAuth validado por state de un solo uso | Completa conexión y encola respaldo inicial |
 
 ## Pipeline
 
-`analysis` (Curator) -> `storyboard` (Narrator, Designer, Reviewer) -> `render` (Editor con Shotstack) -> `delivery` (guarda el MP4 en R2).
-Cada etapa es un job en la tabla `jobs`; un worker los toma con `claim_next_job` y al terminar encola la siguiente. Si `settings.autoApprove` es `false`, el pipeline se detiene tras `storyboard` hasta que alguien aprueba la historia.
+`analysis` (Curator) -> `storyboard` (Narrator, Designer, Reviewer) -> aprobación explícita del owner -> `render` (Editor con Shotstack) -> `delivery` (guarda MP4, Timeline JSON y collage SVG en R2) -> respaldo opcional en Drive.
+Cada etapa es un job en `jobs`; un worker los toma con `claim_next_job`. El pipeline se detiene tras `storyboard` para revisión. No hay aprobación automática.
 
-Variables de `settings` del espacio: `autoApprove` (por defecto `true`), `orientation` (`vertical`, `horizontal`, `square`) y `maxDurationSeconds` (10 a 300, por defecto 60).
+Variables de `settings` del espacio incluyen `mode`, horario/límite de evento, `showDates`, `showLocations`, `orientation` (`vertical`, `horizontal`, `square`) y `maxDurationSeconds` (10 a 300, por defecto 60).
+
+La migración `supabase/migrations/20261211000000_drive_backup.sql` añade seguimiento de respaldos, las tablas privadas de OAuth de Drive, permisos RLS y el stage interno `drive_backup`. Para habilitar OAuth, configura `DRIVE_CLIENT_ID`, `DRIVE_CLIENT_SECRET`, `DRIVE_REDIRECT_URI` y `DRIVE_TOKEN_ENCRYPTION_KEY` en el entorno del servidor. La última debe codificar una llave AES-256 de 32 bytes. El token de refresco se cifra antes de persistirlo.
 
 ## Ejecucion
 
