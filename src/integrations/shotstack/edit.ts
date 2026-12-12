@@ -1,5 +1,5 @@
 import type { ColorGrade, DesignTransition, PlanDesign, PlanDesignMoment, PlanMoment } from "../../db/mongo-types.js";
-import type { Orientation } from "../../types/db.js";
+import type { Orientation, Tone } from "../../types/db.js";
 import type { ShotstackEdit } from "./client.js";
 
 export interface RenderSource {
@@ -23,6 +23,7 @@ export interface BuildEditOptions {
   music?: MusicInput;
   resolution?: RenderResolution;
   stackLayout?: boolean;
+  tone?: Tone;
 }
 
 type Clip = Record<string, unknown>;
@@ -55,6 +56,14 @@ const CAPTION_LAYOUT: Record<Orientation, { widthRatio: number; heightRatio: num
 };
 
 const HEADLINE_FONT: Record<Orientation, number> = { vertical: 76, horizontal: 70, square: 66 };
+
+const VIDEO_STYLE: Record<Tone, { displayFont: string; panel: string; panelText: string; accent: string; headlineAnimation: string }> = {
+  warm: { displayFont: "Arapey", panel: "#F15946", panelText: "#ffffff", accent: "#F9C22E", headlineAnimation: "ascend" },
+  funny: { displayFont: "Permanent Marker", panel: "#F9C22E", panelText: "#0C090D", accent: "#F15946", headlineAnimation: "ascend" },
+  nostalgic: { displayFont: "Arapey", panel: "#0C090D", panelText: "#ffffff", accent: "#F9C22E", headlineAnimation: "fadeIn" },
+  epic: { displayFont: "Montserrat", panel: "#E01A4F", panelText: "#ffffff", accent: "#F9C22E", headlineAnimation: "slideIn" },
+  minimal: { displayFont: "Work Sans", panel: "#0C090D", panelText: "#ffffff", accent: "#53B3CB", headlineAnimation: "fadeIn" },
+};
 
 const BLACK = "#000000";
 const WHITE = "#ffffff";
@@ -191,11 +200,12 @@ function captionClip(text: string, start: number, length: number, orientation: O
     asset: {
       type: "rich-text",
       text,
-      font: { family: "Open Sans", size: Math.round(layout.fontSize * scale), weight: "600", color: WHITE },
+      font: { family: "Work Sans", size: Math.round(layout.fontSize * scale), weight: "600", color: WHITE },
       style: { lineHeight: 1.25 },
       stroke: { width: 1 * scale, color: BLACK, opacity: 0.6 },
       background: { color: BLACK, opacity: 0.5, borderRadius: 18 * scale, padding: Math.round(16 * scale), wrap: true },
       align: { horizontal: "center", vertical: "middle" },
+      animation: { preset: "fadeIn", duration: 0.35, style: "word" },
     },
     start: round(start),
     length: round(length),
@@ -207,19 +217,20 @@ function captionClip(text: string, start: number, length: number, orientation: O
   };
 }
 
-function headlineClip(text: string, start: number, length: number, orientation: Orientation, scale: number): Clip {
+function headlineClip(text: string, start: number, length: number, orientation: Orientation, scale: number, tone: Tone): Clip {
   const view = VIEWPORT[orientation];
+  const theme = VIDEO_STYLE[tone];
   const size = HEADLINE_FONT[orientation] * (text.length > 24 ? 0.8 : 1);
   return {
     asset: {
       type: "rich-text",
       text: text.toLocaleUpperCase("es"),
-      font: { family: "Open Sans", size: Math.round(size * scale), weight: "800", color: WHITE },
+      font: { family: theme.displayFont, size: Math.round(size * scale), weight: "800", color: theme.accent },
       style: { lineHeight: 1.05, letterSpacing: 1 * scale },
       stroke: { width: 3 * scale, color: BLACK, opacity: 0.85 },
       shadow: { offsetX: 0, offsetY: 5 * scale, blur: 16 * scale, color: BLACK, opacity: 0.6 },
       align: { horizontal: "center", vertical: "middle" },
-      animation: { preset: "ascend", duration: 0.7 },
+      animation: { preset: theme.headlineAnimation, duration: 0.7, ...(theme.headlineAnimation === "slideIn" ? { direction: "up" } : {}) },
     },
     start: round(start),
     length: round(length),
@@ -238,18 +249,20 @@ function cardTextClip(
   scale: number,
   fontSize: number,
   weight: string,
+  tone: Tone,
 ): Clip {
   const view = VIEWPORT[orientation];
+  const theme = VIDEO_STYLE[tone];
   return {
     asset: {
       type: "rich-text",
       text,
-      font: { family: "Open Sans", size: Math.round(fontSize * scale), weight, color: WHITE },
+      font: { family: theme.displayFont, size: Math.round(fontSize * scale), weight, color: theme.panelText },
       style: { lineHeight: 1.15 },
       shadow: { offsetX: 0, offsetY: 4 * scale, blur: 14 * scale, color: BLACK, opacity: 0.6 },
-      background: { color: BLACK, opacity: 0.45, borderRadius: 22 * scale, padding: Math.round(22 * scale), wrap: true },
+      background: { color: theme.panel, opacity: 0.94, borderRadius: 22 * scale, padding: Math.round(22 * scale), wrap: true },
       align: { horizontal: "center", vertical: "middle" },
-      animation: { preset: "ascend", duration: 1 },
+      animation: { preset: theme.headlineAnimation, duration: 0.85, ...(theme.headlineAnimation === "slideIn" ? { direction: "up" } : {}) },
     },
     start: round(start),
     length: round(length),
@@ -347,6 +360,7 @@ export function buildEdit(
   const stackEnabled = options.stackLayout !== false;
   const musicVolume = options.music?.volume ?? MUSIC_VOLUME;
   const videoVolume = options.music ? 0.5 : 1;
+  const tone = options.tone ?? "warm";
   const grade = gradeFilter(design.grade);
 
   const timeline = layoutTimeline(moments, design, { hasTitle: Boolean(title), hasClosing: Boolean(closing) });
@@ -437,7 +451,7 @@ export function buildEdit(
         transition: timeline.teaserSeconds > 0 ? { out: "fade" } : { out: "fade" },
       });
     }
-    textClips.push(cardTextClip(title, titleStart + 0.15, timeline.titleSeconds - 0.3, orientation, scale, 64, "800"));
+    textClips.push(cardTextClip(title, titleStart + 0.15, timeline.titleSeconds - 0.3, orientation, scale, 64, "800", tone));
     if (timeline.teaserSeconds > 0) flashClips.push(flashClip(titleStart, orientation, scale));
   }
 
@@ -557,7 +571,7 @@ export function buildEdit(
       const lead = Math.min(0.4, duration / 4);
       if (style === "headline" && headline) {
         const headlineLength = Math.min(2.4, Math.max(1.2, duration * 0.5));
-        textClips.push(headlineClip(headline, start0 + 0.15, headlineLength, orientation, scale));
+        textClips.push(headlineClip(headline, start0 + 0.15, headlineLength, orientation, scale, tone));
         const captionStart = start0 + 0.15 + headlineLength + 0.1;
         const remaining = start0 + duration - 0.2 - captionStart;
         if (narration && remaining >= 2.2) {
@@ -585,7 +599,7 @@ export function buildEdit(
         transition: { in: "fade", out: "fade" },
       });
     }
-    textClips.push(cardTextClip(closing, closeStart + 0.2, timeline.outroSeconds - 0.4, orientation, scale, 44, "600"));
+    textClips.push(cardTextClip(closing, closeStart + 0.2, timeline.outroSeconds - 0.4, orientation, scale, 44, "600", tone));
   }
 
   const cleaned = (clips: Clip[]): Clip[] =>

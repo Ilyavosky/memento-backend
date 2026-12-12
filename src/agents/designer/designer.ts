@@ -17,7 +17,7 @@ import type { JobContext } from "../../orchestrator/context.js";
 import { runAgent } from "../../orchestrator/run-agent.js";
 import type { Orientation, Tone } from "../../types/db.js";
 
-export const DESIGNER_PROMPT_VERSION = "designer-v3";
+export const DESIGNER_PROMPT_VERSION = "designer-v4";
 
 export const MIN_SECONDS_PER_MEDIA = 2;
 export const MAX_SECONDS_PER_MEDIA = 8;
@@ -63,6 +63,14 @@ const GRADE_BY_TONE: Record<Tone, ColorGrade> = {
   minimal: "muted",
 };
 
+const FALLBACK_TRANSITIONS: Record<Tone, DesignTransition[]> = {
+  warm: ["fade", "carousel", "fade", "zoom"],
+  funny: ["wipe", "carousel", "zoom", "none"],
+  nostalgic: ["fade", "fade", "carousel", "fade"],
+  epic: ["zoom", "slide", "none", "carousel"],
+  minimal: ["fade", "none", "fade", "fade"],
+};
+
 export function buildSystemPrompt(): string {
   return `You are the Designer agent of a collaborative memory app: the editor-in-chief who turns story moments into the cut of a short video, the way a recap editor at a live-event production house, a wedding-film editor or a sports-highlight editor would. The cut is built on the beat of the soundtrack.
 
@@ -101,6 +109,14 @@ OTHER FIELDS
 - "punchIn": true makes a moment with ONE photo of one or two people cut in from a wide frame to a closer frame on the face, mid-shot. Use it on 2 to 4 moments, only if the moment lasts 4 or more beats.
 - "coverMediaId": the best photo or video for the title card: bright, sharp, with people, never dark or blurry.
 - "grade": "muted" for nostalgic or minimal stories, "boost" for epic or funny ones, otherwise "none".
+
+ART DIRECTION BY TONE
+- warm: generous dissolves and gentle camera movement; use a tender headline and let faces breathe.
+- funny: bright, quick wipes or carousels, lively bursts at the peak, and short playful headlines.
+- nostalgic: mostly fades, slower shots, restrained movement, and minimal text.
+- epic: build with zooms and slides, use a peak burst or flash when there are enough photos, then give the final moment room.
+- minimal: use clean cuts and fades, restrained movement, and fewer headlines.
+Keep transitions and motion varied but purposeful; every effect should support the memory rather than decorate every shot.
 
 BUDGET
 The sum of beats of all moments must not exceed the budget in the context. Every moment id must appear exactly once, in the given order.
@@ -151,7 +167,7 @@ export function normalizeDesign(
   moments: PlanMoment[],
   orientation: Orientation,
   maxDurationSeconds: number,
-  options: { bpm?: number; tone?: Tone } = {},
+  options: { bpm?: number; tone?: Tone; photoIds?: ReadonlySet<string> } = {},
 ): PlanDesign {
   const bpm = options.bpm && options.bpm > 0 ? options.bpm : undefined;
   const beat = bpm ? beatSeconds(bpm) : null;
@@ -168,9 +184,17 @@ export function normalizeDesign(
     const isFirst = index === 0;
     const isLast = index === moments.length - 1;
 
-    let layout: MomentLayout = suggested?.layout ?? "single";
+    const canFallbackBurst =
+      !suggested?.layout &&
+      (options.tone === "funny" || options.tone === "epic") &&
+      Boolean(options.photoIds) &&
+      moment.mediaIds.length >= 3 &&
+      moment.mediaIds.every((id) => options.photoIds?.has(id)) &&
+      !isFirst &&
+      !isLast;
+    let layout: MomentLayout = suggested?.layout ?? (canFallbackBurst ? "burst" : "single");
     if (layout === "stack" && (count < 2 || count > 3 || stacks >= MAX_STACKS)) layout = "single";
-    if (layout === "burst" && (count < 3 || bursts >= MAX_BURSTS || isFirst || isLast)) layout = "single";
+    if (layout === "burst" && (count < 3 || bursts >= MAX_BURSTS || isFirst || isLast || (options.photoIds && !moment.mediaIds.every((id) => options.photoIds?.has(id))))) layout = "single";
     if (layout === "stack") stacks += 1;
     if (layout === "burst") bursts += 1;
 
@@ -193,7 +217,7 @@ export function normalizeDesign(
       id: moment.id,
       bounds,
       duration: beat ? snapToBeat(clamped, beat, bounds) : clamped,
-      transition: (suggested?.transition ?? "fade") as DesignTransition,
+      transition: (suggested?.transition ?? (options.tone ? FALLBACK_TRANSITIONS[options.tone][index % FALLBACK_TRANSITIONS[options.tone].length] : "fade")) as DesignTransition,
       layout,
       textStyle,
       flash,
@@ -230,7 +254,7 @@ export function normalizeDesign(
   const design: PlanDesign = {
     orientation,
     coverMediaId: cover,
-    grade: raw?.grade ?? (options.tone ? GRADE_BY_TONE[options.tone] : "none"),
+    grade: options.tone ? GRADE_BY_TONE[options.tone] : (raw?.grade ?? "none"),
     moments: entries.map(
       (entry): PlanDesignMoment => ({
         id: entry.id,
@@ -328,6 +352,7 @@ export async function runDesigner(ctx: JobContext, input: DesignerInput): Promis
       const design = normalizeDesign(raw, input.moments, input.orientation, bodyMax, {
         bpm,
         tone: ctx.workspace.tone,
+        photoIds: new Set(input.analyses.filter((analysis) => analysis.kind === "photo").map((analysis) => analysis.mediaId)),
       });
       const total = design.moments.reduce((sum, moment) => sum + moment.durationSeconds, 0);
       const layouts = design.moments.reduce<Record<string, number>>((acc, moment) => {

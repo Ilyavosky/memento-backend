@@ -11,7 +11,6 @@ import type { JobContext } from "../context.js";
 import {
   emitEvent,
   enqueueJob,
-  renderQuotaAvailable,
   setWorkspaceStatus,
 } from "../queue.js";
 
@@ -31,7 +30,7 @@ export async function handleStoryboard(ctx: JobContext): Promise<void> {
     (analysis) => !analysis.duplicateOfMediaId,
   );
   const visual = analyses.filter((analysis) => analysis.kind === "photo" || analysis.kind === "video");
-  if (visual.length === 0) throw new Error("No hay fotos ni videos analizados para armar la historia");
+  if (visual.length < 2) throw new Error("Se necesitan al menos 2 fotos o videos distintos y analizados para armar la historia");
 
   const notesByMedia = new Map<string, string>();
   for (const asset of assets) {
@@ -85,27 +84,6 @@ export async function handleStoryboard(ctx: JobContext): Promise<void> {
     updatedAt: now,
   });
 
-  const autoApprove = ctx.workspace.settings.autoApprove !== false;
-  if (!autoApprove) {
-    await setWorkspaceStatus(ctx.workspace.id, "collecting");
-    await emitEvent(ctx.job.id, ctx.workspace.id, null, "succeeded", "La historia esta lista para tu aprobacion");
-    return;
-  }
-
-  const quota = await renderQuotaAvailable(ctx.workspace.id, ctx.workspace.max_renders);
-  if (!quota) {
-    await setWorkspaceStatus(ctx.workspace.id, "collecting");
-    await emitEvent(ctx.job.id, ctx.workspace.id, null, "skipped", "Historia lista, pero se alcanzo el maximo de renders");
-    return;
-  }
-
-  await storyPlans.approve(ctx.workspace.id, version, ctx.job.requested_by);
-  await enqueueJob({
-    workspaceId: ctx.workspace.id,
-    requestedBy: ctx.job.requested_by,
-    stage: "render",
-    payload: { planVersion: version },
-    idempotencyKey: `approve:${version}`,
-  });
-  await emitEvent(ctx.job.id, ctx.workspace.id, null, "succeeded", "Historia aprobada automaticamente");
+  await setWorkspaceStatus(ctx.workspace.id, "processing");
+  await emitEvent(ctx.job.id, ctx.workspace.id, null, "succeeded", "La propuesta está lista para revisión y aprobación");
 }

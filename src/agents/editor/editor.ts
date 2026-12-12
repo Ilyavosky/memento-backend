@@ -4,18 +4,18 @@ import { DEFAULT_MAX_DURATION_SECONDS, RENDER_SOURCE_URL_TTL_SECONDS } from "../
 import { readImageDimensions } from "../../lib/image-dimensions.js";
 import { mapPool, sleep } from "../../lib/pool.js";
 import { mediaAnalysis, renderManifests } from "../../db/repositories.js";
-import type { PlanDesign, PlanMoment, RenderManifestDoc, StoryPlanDoc } from "../../db/mongo-types.js";
+import { renderablePlan, type PlanDesign, type PlanMoment, type RenderManifestDoc, type StoryPlanDoc } from "../../db/mongo-types.js";
 import { supabaseAdmin } from "../../db/supabase.js";
 import { getRender, submitRender, type ShotstackStatus } from "../../integrations/shotstack/client.js";
 import { buildEdit, type MusicInput, type RenderSource } from "../../integrations/shotstack/edit.js";
 import { getObjectHead, signedDownloadUrl } from "../../integrations/storage/r2.js";
 import { ensureMusic } from "../composer/composer.js";
 import type { JobContext } from "../../orchestrator/context.js";
-import { setProgress } from "../../orchestrator/queue.js";
+import { emitEvent, setProgress } from "../../orchestrator/queue.js";
 import { runAgent } from "../../orchestrator/run-agent.js";
 import type { AssetRow } from "../../types/db.js";
 
-export const EDITOR_PROMPT_VERSION = "editor-shotstack-v3";
+export const EDITOR_PROMPT_VERSION = "editor-shotstack-v4";
 
 const CLOSING_TEXT = "Hecho con Memento";
 
@@ -24,12 +24,25 @@ const POLL_TIMEOUT_MS = 15 * 60 * 1000;
 const MAX_POLL_ERRORS = 5;
 
 const STATUS_PROGRESS: Record<ShotstackStatus, number> = {
-  queued: 10,
-  fetching: 25,
-  rendering: 60,
-  saving: 90,
+  queued: 5,
+  fetching: 18,
+  preprocessing: 32,
+  generating: 48,
+  rendering: 68,
+  saving: 92,
   done: 100,
   failed: 0,
+};
+
+const STATUS_MESSAGE: Record<ShotstackStatus, string> = {
+  queued: "Video en la cola del editor",
+  fetching: "El editor está preparando las fotos y videos",
+  preprocessing: "El editor está adaptando los medios al formato del video",
+  generating: "El editor está procesando recursos del montaje",
+  rendering: "El editor está armando las escenas y transiciones",
+  saving: "El video está terminado; guardando el archivo",
+  done: "El video terminó de renderizarse",
+  failed: "El editor no pudo terminar el video",
 };
 
 async function loadSources(workspaceId: string, moments: PlanMoment[]): Promise<Map<string, AssetRow>> {
@@ -62,7 +75,11 @@ async function resolveMusic(ctx: JobContext, plan: StoryPlanDoc): Promise<Resolv
     };
   }
   const music = await ensureMusic(ctx, plan, { hasClosing: true });
-  if (!music?.r2Key) return null;
+  if (!music?.r2Key) {
+    throw new Error(
+      "No se pudo preparar la banda sonora. Revisa la cuota de Lyria o configura STABILITY_API_KEY, MUSIC_R2_KEY o MUSIC_URL. Desactiva música solo si quieres un video sin audio.",
+    );
+  }
   const meta = { volume: env.MUSIC_VOLUME, ...(music.durationSeconds ? { durationSeconds: music.durationSeconds } : {}) };
   return {
     stored: { src: `r2://${music.r2Key}`, ...meta },
@@ -89,6 +106,8 @@ export async function runEditor(
   ctx: JobContext,
   plan: StoryPlanDoc,
 ): Promise<{ manifestVersion: number; url: string; totalSeconds: number }> {
+  plan = renderablePlan(plan);
+  if (plan.moments.length === 0) throw new Error("Incluye al menos un capítulo antes de generar el video");
   return runAgent(
     ctx,
     {
@@ -124,6 +143,7 @@ export async function runEditor(
         closingText: CLOSING_TEXT,
         resolution: env.SHOTSTACK_RESOLUTION,
         stackLayout: env.LAYOUT_STACK,
+        tone: plan.tone,
       };
       const stored = buildEdit(plan.moments, plan.design as PlanDesign, keyResolver, {
         ...baseOptions,
@@ -174,6 +194,7 @@ export async function runEditor(
         const deadline = Date.now() + POLL_TIMEOUT_MS;
         let errors = 0;
         let lastProgress = -1;
+        let lastStatus: ShotstackStatus | null = null;
         while (Date.now() < deadline) {
           await sleep(POLL_INTERVAL_MS);
           let state;
@@ -187,10 +208,15 @@ export async function runEditor(
           }
 
           const progress = STATUS_PROGRESS[state.status];
+          if (progress === undefined) throw new Error(`Shotstack devolvió un estado desconocido: ${String(state.status)}`);
+          if (state.status !== lastStatus) {
+            lastStatus = state.status;
+            await emitEvent(ctx.job.id, ctx.workspace.id, "editor", "started", STATUS_MESSAGE[state.status]);
+          }
           if (progress !== lastProgress && state.status !== "failed") {
-            lastProgress = progress;
-            await setProgress(ctx.job.id, progress);
-            await renderManifests.setRender(manifestId, { progress });
+            lastProgress = Math.max(lastProgress, progress);
+            await setProgress(ctx.job.id, lastProgress);
+            await renderManifests.setRender(manifestId, { progress: lastProgress });
           }
 
           if (state.status === "failed") throw new Error(`Shotstack fallo el render: ${state.error ?? "sin detalle"}`);

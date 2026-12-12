@@ -34,6 +34,7 @@ export interface PlanMoment {
   headline?: string;
   sources: string[];
   uncertainFields: string[];
+  excluded?: boolean;
 }
 
 export type DesignTransition = "fade" | "slide" | "zoom" | "wipe" | "carousel" | "none";
@@ -93,6 +94,16 @@ export interface StoryPlanDoc {
   approval?: { by: string; at: Date };
   createdAt: Date;
   updatedAt: Date;
+}
+
+export function renderablePlan(plan: StoryPlanDoc): StoryPlanDoc {
+  const moments = plan.moments.filter((moment) => !moment.excluded);
+  const activeIds = new Set(moments.map((moment) => moment.id));
+  return {
+    ...plan,
+    moments,
+    design: { ...plan.design, moments: plan.design.moments.filter((moment) => activeIds.has(moment.id)) },
+  };
 }
 
 export interface RenderManifestDoc {

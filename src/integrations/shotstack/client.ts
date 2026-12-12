@@ -5,7 +5,15 @@ export interface ShotstackEdit {
   output: Record<string, unknown>;
 }
 
-export type ShotstackStatus = "queued" | "fetching" | "rendering" | "saving" | "done" | "failed";
+export type ShotstackStatus =
+  | "queued"
+  | "fetching"
+  | "preprocessing"
+  | "generating"
+  | "rendering"
+  | "saving"
+  | "done"
+  | "failed";
 
 export interface ShotstackRender {
   id: string;
