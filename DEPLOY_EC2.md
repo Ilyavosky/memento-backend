@@ -4,7 +4,7 @@ Este Compose levanta cuatro servicios: Caddy (HTTPS y proxy), frontend estático
 
 ## Antes de desplegar
 
-1. `momento.myuspot.org` ya apunta a EC2. Caddy puede obtener y renovar HTTPS si el DNS resuelve a la instancia y los puertos 80/443 están accesibles. Para una prueba solo con IP, define `APP_DOMAIN=http://IP_PUBLICA`; será HTTP y no habilitará Google Drive OAuth.
+1. `memento.myuspot.org` ya apunta a EC2. Caddy puede obtener y renovar HTTPS si el DNS resuelve a la instancia y los puertos 80/443 están accesibles. Para una prueba solo con IP, define `APP_DOMAIN=http://IP_PUBLICA`; será HTTP y no habilitará Google Drive OAuth.
 2. En el Security Group de EC2 permite entrada TCP 80 y 443. Conserva SSH 22 limitado a tu IP. No publiques 3000: API y worker se comunican por la red interna de Compose. [Reglas de puertos de EC2](https://docs.aws.amazon.com/us_en/AWSEC2/latest/UserGuide/security-group-rules-reference.html).
 3. En el frontend, configura en `deploy.env.example` las dos variables `VITE_SUPABASE_*`. La clave Vite debe ser la anon/publishable, nunca la `service_role`.
 4. Antes de subir el backend, desde `memento-backend` revisa `npx supabase migration list --linked`. Si `20261212000000` sigue pendiente, aplica la migración con `npx supabase db push`. No vuelvas a ejecutar migraciones de Mongo si Atlas ya muestra todas como aplicadas.
