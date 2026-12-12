@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { runVisualCritic } from "../../agents/critic/visual-critic.js";
+import { notifyStoryReady } from "../../integrations/email/notifications.js";
 import { renderManifests, storyPlans } from "../../db/repositories.js";
 import { renderablePlan, type VisualCritique } from "../../db/mongo-types.js";
 import { supabaseAdmin } from "../../db/supabase.js";
@@ -406,4 +407,11 @@ export async function handleDelivery(ctx: JobContext): Promise<void> {
   await queueDriveBackup(ctx);
   await setWorkspaceStatus(ctx.workspace.id, "ready");
   await emitEvent(ctx.job.id, ctx.workspace.id, null, "succeeded", "Tu experiencia interactiva, póster, portada y video están listos");
+  await notifyStoryReady(ctx, {
+    storyTitle: plan?.title ?? ctx.workspace.name,
+    momentCount: plan?.moments.length ?? 0,
+    hasVideo: true,
+    hasCollage: Boolean(plan),
+    hasCover: Boolean(plan),
+  });
 }

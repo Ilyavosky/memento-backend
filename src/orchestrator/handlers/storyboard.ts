@@ -4,6 +4,7 @@ import { runDesigner } from "../../agents/designer/designer.js";
 import { runNarrator, toPlanMoments } from "../../agents/narrator/narrator.js";
 import { runReviewer } from "../../agents/reviewer/reviewer.js";
 import { DEFAULT_MAX_DURATION_SECONDS } from "../../lib/constants.js";
+import { notifyStoryPlanReady } from "../../integrations/email/notifications.js";
 import { mediaAnalysis, storyPlans } from "../../db/repositories.js";
 import type { MusicBrief, StoryPlanDoc } from "../../db/mongo-types.js";
 import { supabaseAdmin } from "../../db/supabase.js";
@@ -94,4 +95,9 @@ export async function handleStoryboard(ctx: JobContext): Promise<void> {
 
   await setWorkspaceStatus(ctx.workspace.id, "processing");
   await emitEvent(ctx.job.id, ctx.workspace.id, null, "succeeded", "La propuesta está lista para revisión y aprobación");
+  await notifyStoryPlanReady(ctx, {
+    storyTitle: finalPlan.title,
+    momentCount: finalPlan.moments.length,
+    planVersion: version,
+  });
 }

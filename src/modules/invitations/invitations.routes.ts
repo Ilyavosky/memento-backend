@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { env } from "../../config/env.js";
+import { sendWorkspaceInvitationEmail } from "../../integrations/email/resend.js";
 import { requireAuth } from "../../middleware/auth.js";
 import { requireRole } from "../../middleware/workspace-access.js";
 import { handle } from "../../lib/async-handler.js";
@@ -36,12 +37,37 @@ workspaceInvitationsRouter.post(
     });
     raise(error, { status: 500, code: "invitation_create_failed", message: "No se pudo crear la invitacion" });
     const token = data as string;
+    const inviteUrl = `${env.APP_URL.replace(/\/+$/, "")}/join?token=${token}`;
+    let emailSent = false;
+
+    if (body.email) {
+      const [workspaceRes, profileRes] = await Promise.all([
+        auth.db.from("workspaces").select("name").eq("id", access.id).maybeSingle(),
+        auth.db.from("profiles").select("display_name").eq("user_id", auth.userId).maybeSingle(),
+      ]);
+      const workspaceName = (workspaceRes.data?.name as string | undefined) ?? "tu espacio compartido";
+      const inviterName =
+        (profileRes.data?.display_name as string | undefined)?.trim() ||
+        auth.email?.split("@")[0] ||
+        "Alguien de tu grupo";
+
+      const result = await sendWorkspaceInvitationEmail(body.email, {
+        workspaceName,
+        inviterName,
+        role: body.role,
+        inviteUrl,
+        expiresInHours: body.ttlHours,
+      });
+      emailSent = result.sent;
+    }
+
     res.status(201).json({
       token,
-      inviteUrl: `${env.APP_URL}/join?token=${token}`,
+      inviteUrl,
       role: body.role,
       email: body.email ?? null,
       expiresInHours: body.ttlHours,
+      emailSent,
     });
   }),
 );

@@ -37,6 +37,9 @@ const schema = z.object({
   DRIVE_CLIENT_SECRET: z.string().optional(),
   DRIVE_REDIRECT_URI: z.string().url().optional(),
   DRIVE_TOKEN_ENCRYPTION_KEY: z.string().optional(),
+  RESEND_API_KEY: z.string().optional(),
+  RESEND_FROM: z.string().default("Memento <hola@memento.myuspot.org>"),
+  RESEND_REPLY_TO: z.string().email().optional(),
   WORKER_IN_PROCESS: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   WORKER_ID: z.string().default(`worker-${process.pid}`),
 });
