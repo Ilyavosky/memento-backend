@@ -41,6 +41,49 @@ export type DesignTransition = "fade" | "slide" | "zoom" | "wipe" | "carousel" |
 export type MomentLayout = "single" | "stack" | "burst";
 export type TextStyle = "caption" | "headline" | "none";
 export type ColorGrade = "none" | "muted" | "boost";
+export type ArtDirectionStyle = "scrapbook" | "editorial" | "film35mm" | "poster" | "minimal-grid";
+
+export interface BespokeSticker {
+  id: string;
+  name: string;
+  label: string;
+  svgMarkup: string;
+  accentColor: string;
+}
+
+export interface ArtDirection {
+  style: ArtDirectionStyle;
+  displayFont: string;
+  handFont: string;
+  monoFont: string;
+  bodyFont: string;
+  canvasColor: string;
+  inkColor: string;
+  primaryAccent: string;
+  secondaryAccent: string;
+  tertiaryAccent: string;
+  albumSubtitle: string;
+  moodTags: string[];
+  stickerSet: BespokeSticker[];
+  momentNotes: Record<string, string>;
+  captionHighlights: Record<string, string>;
+}
+
+export interface PlanVoiceover {
+  momentId: string;
+  r2Key: string;
+  durationSeconds?: number;
+  voice?: string;
+}
+
+export interface VisualCritique {
+  passed: boolean;
+  score: number;
+  summary: string;
+  highlights: string[];
+  issues: string[];
+  refined: boolean;
+}
 
 export interface MusicBrief {
   genre: string;
@@ -80,6 +123,8 @@ export interface PlanDesign {
   teaserMediaIds?: string[];
   grade?: ColorGrade;
   music?: PlanMusic;
+  artDirection?: ArtDirection;
+  voiceovers?: PlanVoiceover[];
 }
 
 export interface StoryPlanDoc {
