@@ -4,9 +4,7 @@
   "private": true,
   "description": "Backend del espacio colaborativo para recuerdos",
   "type": "module",
-  "engines": {
-    "node": ">=22"
-  },
+  "engines": { "node": ">=20" },
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.json",
@@ -14,23 +12,12 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "mongo:up": "migrate-mongo up -f mongo/migrate-mongo-config.js",
     "mongo:down": "migrate-mongo down -f mongo/migrate-mongo-config.js",
-    "mongo:status": "migrate-mongo status -f mongo/migrate-mongo-config.js",
-    "mongo:doctor": "node scripts/mongo-doctor.mjs",
-    "worker": "tsx src/worker.ts",
-    "start:worker": "node dist/worker.js",
-    "test": "vitest run"
+    "mongo:status": "migrate-mongo status -f mongo/migrate-mongo-config.js"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1189.0",
-    "@aws-sdk/s3-request-presigner": "^3.1189.0",
-    "@resvg/resvg-js": "^2.6.2",
-    "@supabase/supabase-js": "^2.120.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.21.2",
-    "image-size": "^2.3.0",
-    "mongodb": "^7.10.0",
-    "music-metadata": "^13.2.2",
     "zod": "^3.24.1"
   },
   "devDependencies": {
@@ -39,7 +26,6 @@
     "@types/node": "^22.10.2",
     "migrate-mongo": "^14.0.7",
     "tsx": "^4.19.2",
-    "typescript": "^5.7.2",
-    "vitest": "^5.1.2"
+    "typescript": "^5.7.2"
   }
 }

@@ -1,9 +1,0 @@
-.git
-node_modules
-dist
-coverage
-tests
-supabase/.temp
-.env
-.env.*
-*.log
