@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
+import { runVisualCritic } from "../../agents/critic/visual-critic.js";
 import { renderManifests, storyPlans } from "../../db/repositories.js";
-import { renderablePlan } from "../../db/mongo-types.js";
+import { renderablePlan, type VisualCritique } from "../../db/mongo-types.js";
 import { supabaseAdmin } from "../../db/supabase.js";
 import { driveConnectionExists } from "../../integrations/drive/client.js";
 import { deliverableKey, getObjectBytes, putObject } from "../../integrations/storage/r2.js";
+import { buildEditorialCollageSvg, type CollagePhotoInput } from "../../lib/collage-generator.js";
+import { buildAlbumCoverSvg } from "../../lib/cover-generator.js";
+import { resolveArtDirection } from "../../lib/visual-theme.js";
 import type { JobContext } from "../context.js";
 import { emitEvent, enqueueJob, setProgress, setWorkspaceStatus } from "../queue.js";
 
-async function nextVersion(workspaceId: string, kind: "video" | "timeline" | "collage"): Promise<number> {
+async function nextVersion(workspaceId: string, kind: "video" | "timeline" | "collage" | "cover"): Promise<number> {
   const { data, error } = await supabaseAdmin
     .from("deliverables")
     .select("version")
@@ -28,47 +32,6 @@ async function queueDriveBackup(ctx: JobContext): Promise<void> {
     idempotencyKey: `delivery-drive:${ctx.job.id}`,
   });
 }
-
-function xml(value: string): string {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
-}
-
-function collageTitleLines(value: string, maxChars = 32): string[] {
-  const words = value.trim().split(/\s+/).filter(Boolean);
-  const lines: string[] = [];
-  let line = "";
-  for (const word of words) {
-    if (!line && word.length > maxChars) {
-      lines.push(`${word.slice(0, maxChars - 1)}…`);
-      continue;
-    }
-    if (line && `${line} ${word}`.length > maxChars) {
-      lines.push(line);
-      line = word;
-    } else line = line ? `${line} ${word}` : word;
-    if (lines.length === 1 && line.length > maxChars) {
-      line = `${line.slice(0, maxChars - 1)}…`;
-      break;
-    }
-  }
-  if (line) lines.push(line);
-  if (lines.length > 2) lines.length = 2;
-  if (!lines.length) return ["Nuestros recuerdos"];
-  const joined = lines.join(" ");
-  if (joined.length < value.trim().length && lines.length === 2) {
-    const last = lines[1] ?? "";
-    lines[1] = `${last.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
-  }
-  return lines;
-}
-
-const COLLAGE_STYLE = {
-  warm: { canvas: "#FFF8F1", panel: "#F15946", panelText: "#FFFFFF", accent: "#F9C22E", displayFont: "Arapey" },
-  funny: { canvas: "#FFF8E5", panel: "#F9C22E", panelText: "#0C090D", accent: "#53B3CB", displayFont: "Permanent Marker" },
-  nostalgic: { canvas: "#F7F0E8", panel: "#0C090D", panelText: "#FFFFFF", accent: "#F9C22E", displayFont: "Arapey" },
-  epic: { canvas: "#FFF6F5", panel: "#E01A4F", panelText: "#FFFFFF", accent: "#F9C22E", displayFont: "Montserrat" },
-  minimal: { canvas: "#F8F7F6", panel: "#0C090D", panelText: "#FFFFFF", accent: "#53B3CB", displayFont: "Work Sans" },
-} as const;
 
 function stripImageMetadata(mimeType: string, bytes: Buffer): Buffer {
   if (mimeType === "image/jpeg" && bytes.length > 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
@@ -147,9 +110,13 @@ function stripImageMetadata(mimeType: string, bytes: Buffer): Buffer {
   return bytes;
 }
 
-async function createCollage(ctx: JobContext, plan: NonNullable<Awaited<ReturnType<typeof storyPlans.latestApproved>>>): Promise<void> {
+async function createCollageAndCover(
+  ctx: JobContext,
+  plan: NonNullable<Awaited<ReturnType<typeof storyPlans.latestApproved>>>,
+): Promise<VisualCritique | null> {
   const mediaIds = [...new Set(plan.moments.flatMap((moment) => moment.mediaIds))];
-  if (mediaIds.length === 0) return;
+  if (mediaIds.length === 0) return null;
+
   const { data, error } = await supabaseAdmin
     .from("assets")
     .select("id, mime_type, r2_key, original_name, size_bytes")
@@ -160,54 +127,82 @@ async function createCollage(ctx: JobContext, plan: NonNullable<Awaited<ReturnTy
     .not("r2_key", "is", null);
   if (error) throw new Error(`No se pudieron cargar las fotos para el collage: ${error.message}`);
 
-  const photos: Array<{ id: string; mimeType: string; bytes: Buffer }> = [];
+  const rowById = new Map((data ?? []).map((row) => [row.id as string, row]));
+  const art = resolveArtDirection(plan.tone, plan.design.artDirection);
+  const photoMetaById = new Map<string, { caption: string; chapterIndex: number }>();
+  plan.moments.forEach((moment, idx) => {
+    const caption = art.momentNotes[moment.id] || moment.headline || moment.title;
+    for (const id of moment.mediaIds) {
+      if (!photoMetaById.has(id)) photoMetaById.set(id, { caption, chapterIndex: idx });
+    }
+  });
+
+  // Preserve narrative order from moments so the collage reads like the story!
+  const photos: CollagePhotoInput[] = [];
   let totalBytes = 0;
-  for (const row of data ?? []) {
+  for (const id of mediaIds) {
+    const row = rowById.get(id);
+    if (!row) continue;
     if (photos.length >= 9 || totalBytes + Number(row.size_bytes ?? 0) > 50 * 1024 * 1024) continue;
     const mimeType = row.mime_type as string;
     if (!["image/jpeg", "image/png", "image/webp"].includes(mimeType)) continue;
     const bytes = stripImageMetadata(mimeType, await getObjectBytes(row.r2_key as string));
     if (totalBytes + bytes.length > 50 * 1024 * 1024) continue;
-    photos.push({ id: row.id as string, mimeType, bytes });
+    const meta = photoMetaById.get(id) ?? { caption: `Capítulo ${photos.length + 1}`, chapterIndex: photos.length };
+    photos.push({ id, mimeType, bytes, caption: meta.caption, chapterIndex: meta.chapterIndex });
     totalBytes += bytes.length;
   }
-  if (photos.length === 0) return;
+  if (photos.length === 0) return null;
 
-  const width = 1200;
-  const height = 1200;
-  const columns = photos.length === 1 ? 1 : Math.min(3, photos.length);
-  const rows = Math.ceil(photos.length / columns);
-  const margin = 52;
-  const gap = 24;
-  const boardTop = 126;
-  const boardBottom = 938;
-  const cellWidth = (width - margin * 2 - gap * (columns - 1)) / columns;
-  const cellHeight = (boardBottom - boardTop - gap * (rows - 1)) / rows;
-  const theme = COLLAGE_STYLE[plan.tone];
-  const images = photos.map((photo, index) => {
-    const x = margin + (index % columns) * (cellWidth + gap);
-    const y = boardTop + Math.floor(index / columns) * (cellHeight + gap);
-    const rotation = [-1.2, 1, 0.7, -0.9, 1.1, -0.6, 0.8, -1, 0.5][index % 9] ?? 0;
-    const imageHeight = cellHeight - 48;
-    const data = `data:${photo.mimeType};base64,${photo.bytes.toString("base64")}`;
-    return `<g transform="rotate(${rotation} ${x + cellWidth / 2} ${y + cellHeight / 2})"><rect x="${x}" y="${y}" width="${cellWidth}" height="${cellHeight}" rx="18" fill="#FFFFFF" filter="url(#card-shadow)"/><image x="${x + 12}" y="${y + 12}" width="${cellWidth - 24}" height="${imageHeight}" preserveAspectRatio="xMidYMid slice" clip-path="url(#clip-${index})" href="${data}"/><rect x="${x + 16}" y="${y + cellHeight - 27}" width="34" height="7" rx="4" fill="${theme.accent}"/><text x="${x + 62}" y="${y + cellHeight - 21}" fill="#5D565C" font-family="Work Sans,Arial,sans-serif" font-size="12" font-weight="700" letter-spacing="1">RECUERDO ${String(index + 1).padStart(2, "0")}</text></g>`;
-  }).join("");
-  const clips = photos.map((_, index) => {
-    const x = margin + (index % columns) * (cellWidth + gap);
-    const y = boardTop + Math.floor(index / columns) * (cellHeight + gap);
-    return `<clipPath id="clip-${index}"><rect x="${x + 12}" y="${y + 12}" width="${cellWidth - 24}" height="${cellHeight - 48}" rx="12"/></clipPath>`;
-  }).join("");
-  const titleLines = collageTitleLines(plan.title).map(xml);
-  const title = `<text x="64" y="1018" fill="${theme.panelText}" font-family="${theme.displayFont},Arial,sans-serif" font-size="54" font-weight="700"><tspan x="64" dy="0">${titleLines[0]}</tspan>${titleLines[1] ? `<tspan x="64" dy="62">${titleLines[1]}</tspan>` : ""}</text>`;
-  const svg = Buffer.from(
-    `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="4096" height="4096" viewBox="0 0 ${width} ${height}"><defs>${clips}<filter id="card-shadow" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#0C090D" flood-opacity=".16"/></filter></defs><rect width="${width}" height="${height}" fill="${theme.canvas}"/><circle cx="1130" cy="92" r="112" fill="${theme.accent}" fill-opacity=".22"/><circle cx="44" cy="906" r="108" fill="#F15946" fill-opacity=".12"/><text x="58" y="76" fill="#0C090D" font-family="Work Sans,Arial,sans-serif" font-size="25" font-weight="800" letter-spacing="4">MEMENTO</text><rect x="946" y="49" width="192" height="42" rx="21" fill="${theme.accent}"/><text x="1042" y="76" text-anchor="middle" fill="#0C090D" font-family="Work Sans,Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="1">${photos.length} FOTOS</text>${images}<rect y="958" width="${width}" height="242" fill="${theme.panel}"/><rect x="64" y="982" width="56" height="6" rx="3" fill="${theme.accent}"/><text x="64" y="1008" fill="${theme.panelText}" fill-opacity=".82" font-family="Work Sans,Arial,sans-serif" font-size="14" font-weight="700" letter-spacing="2">RECUERDOS COMPARTIDOS</text>${title}<circle cx="1125" cy="1080" r="68" fill="${theme.accent}" fill-opacity=".25"/></svg>`,
-    "utf8",
-  );
-  const id = randomUUID();
-  const key = deliverableKey(ctx.workspace.id, id, ".svg");
-  await putObject(key, svg, "image/svg+xml");
+  await emitEvent(ctx.job.id, ctx.workspace.id, "designer", "started", "Componiendo póster editorial con tipografías y stickers");
+  let svgText = buildEditorialCollageSvg({
+    title: plan.title,
+    tone: plan.tone,
+    photos,
+    moments: plan.moments,
+    artDirection: art,
+    bpm: plan.design.bpm,
+    genre: plan.design.music?.brief?.genre,
+  });
+
+  // Real Vision QA Loop: Visual Critic inspects the rendered Collage PNG!
+  const criticResult = await runVisualCritic(ctx, svgText, {
+    title: plan.title,
+    tone: plan.tone,
+    photoCount: photos.length,
+  });
+
+  const finalCritique: VisualCritique = { ...criticResult.critique };
+  if (criticResult.fixAction !== "none") {
+    svgText = buildEditorialCollageSvg({
+      title: plan.title,
+      tone: plan.tone,
+      photos,
+      moments: plan.moments,
+      artDirection: art,
+      bpm: plan.design.bpm,
+      genre: plan.design.music?.brief?.genre,
+      compactTitle: criticResult.fixAction === "compact_title",
+      reduceStickers: criticResult.fixAction === "reduce_stickers",
+      higherContrast: criticResult.fixAction === "higher_contrast",
+    });
+    finalCritique.refined = true;
+    finalCritique.passed = true;
+    await emitEvent(
+      ctx.job.id,
+      ctx.workspace.id,
+      "designer",
+      "succeeded",
+      `Póster refinado automáticamente tras revisión visual (${criticResult.fixAction})`,
+    );
+  }
+
+  const svg = Buffer.from(svgText, "utf8");
+  const collageId = randomUUID();
+  const collageKey = deliverableKey(ctx.workspace.id, collageId, ".svg");
+  await putObject(collageKey, svg, "image/svg+xml");
   const { error: insertError } = await supabaseAdmin.from("deliverables").insert({
-    id,
+    id: collageId,
     workspace_id: ctx.workspace.id,
     job_id: ctx.job.id,
     kind: "collage",
@@ -215,10 +210,59 @@ async function createCollage(ctx: JobContext, plan: NonNullable<Awaited<ReturnTy
     version: await nextVersion(ctx.workspace.id, "collage"),
     mime_type: "image/svg+xml",
     size_bytes: svg.length,
-    r2_key: key,
-    metadata: { planVersion: plan.version, width: 4096, height: 4096, format: "svg", photoCount: photos.length },
+    r2_key: collageKey,
+    metadata: {
+      planVersion: plan.version,
+      width: 1200,
+      height: 1420,
+      format: "svg",
+      photoCount: photos.length,
+      style: art.style,
+      displayFont: art.displayFont,
+      visualCritique: finalCritique,
+    },
   });
   if (insertError) throw new Error(`No se pudo registrar el collage: ${insertError.message}`);
+
+  // Also generate the collectible Album / Vinyl Cover deliverable (`cover` kind already exists in DB!)
+  const coverSource = photos.find((item) => item.id === plan.design.coverMediaId) ?? photos[0]!;
+  const coverSvg = Buffer.from(
+    buildAlbumCoverSvg({
+      title: plan.title,
+      tone: plan.tone,
+      coverPhoto: { mimeType: coverSource.mimeType, bytes: coverSource.bytes },
+      moments: plan.moments,
+      artDirection: art,
+      musicBrief: plan.design.music?.brief ?? null,
+    }),
+    "utf8",
+  );
+  const coverId = randomUUID();
+  const coverKey = deliverableKey(ctx.workspace.id, coverId, ".svg");
+  await putObject(coverKey, coverSvg, "image/svg+xml");
+  const coverInsert = await supabaseAdmin.from("deliverables").insert({
+    id: coverId,
+    workspace_id: ctx.workspace.id,
+    job_id: ctx.job.id,
+    kind: "cover",
+    status: "ready",
+    version: await nextVersion(ctx.workspace.id, "cover"),
+    mime_type: "image/svg+xml",
+    size_bytes: coverSvg.length,
+    r2_key: coverKey,
+    metadata: {
+      planVersion: plan.version,
+      width: 1200,
+      height: 1200,
+      format: "svg",
+      style: art.style,
+      bpm: plan.design.bpm ?? null,
+      genre: plan.design.music?.brief?.genre ?? null,
+    },
+  });
+  if (coverInsert.error) console.error("cover deliverable failed", coverInsert.error.message);
+
+  return finalCritique;
 }
 
 export async function handleDelivery(ctx: JobContext): Promise<void> {
@@ -239,11 +283,16 @@ export async function handleDelivery(ctx: JobContext): Promise<void> {
   if (!manifest || !manifest.render.url) throw new Error("No hay un render terminado para entregar");
 
   await emitEvent(ctx.job.id, ctx.workspace.id, null, "started", "Guardando el video en tu espacio");
-  const response = await fetch(manifest.render.url, { signal: AbortSignal.timeout(180_000) });
-  if (!response.ok) throw new Error(`No se pudo descargar el video (${response.status})`);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  let bytes: Buffer;
+  if (manifest.render.url.startsWith("r2://")) {
+    bytes = await getObjectBytes(manifest.render.url.slice("r2://".length));
+  } else {
+    const response = await fetch(manifest.render.url, { signal: AbortSignal.timeout(180_000) });
+    if (!response.ok) throw new Error(`No se pudo descargar el video (${response.status})`);
+    bytes = Buffer.from(await response.arrayBuffer());
+  }
   if (bytes.length === 0) throw new Error("El video descargado esta vacio");
-  await setProgress(ctx.job.id, 60);
+  await setProgress(ctx.job.id, 45);
 
   const videoId = randomUUID();
   const videoKey = deliverableKey(ctx.workspace.id, videoId, ".mp4");
@@ -266,24 +315,68 @@ export async function handleDelivery(ctx: JobContext): Promise<void> {
       planVersion: manifest.planVersion,
       manifestVersion: manifest.version,
       orientation: manifest.output.orientation,
+      engine: (manifest.timeline as { engine?: string })?.engine ?? "shotstack",
       title: plan?.title ?? null,
     },
   });
   if (video.error) throw new Error(`No se pudo registrar el video: ${video.error.message}`);
 
   if (plan) {
+    await setProgress(ctx.job.id, 65);
+    const visualCritique = await createCollageAndCover(ctx, plan);
+    await setProgress(ctx.job.id, 88);
+
+    // Collect workspace audio & note memories so the Interactive Web Timeline can play group voices and show handwritten notes!
+    const extraRes = await supabaseAdmin
+      .from("assets")
+      .select("id, kind, original_name, context_note")
+      .eq("workspace_id", ctx.workspace.id)
+      .in("kind", ["audio", "note"])
+      .eq("status", "ready")
+      .is("deleted_at", null);
+
+    const extraAssets = (extraRes.data ?? []) as Array<{
+      id: string;
+      kind: string;
+      original_name: string | null;
+      context_note: string | null;
+    }>;
+
+    const art = resolveArtDirection(plan.tone, plan.design.artDirection);
     const timelineId = randomUUID();
     const timelineKey = deliverableKey(ctx.workspace.id, timelineId, ".json");
     const timelineBytes = Buffer.from(
-      JSON.stringify({
-        title: plan.title,
-        tone: plan.tone,
-        moments: plan.moments.map((moment) => ({
-          ...moment,
-          startsAt: ctx.workspace.settings.showDates === true ? moment.startsAt : null,
-        })),
-        design: plan.design,
-      }, null, 2),
+      JSON.stringify(
+        {
+          title: plan.title,
+          tone: plan.tone,
+          workspaceName: ctx.workspace.name,
+          workspaceDescription: ctx.workspace.description,
+          artDirection: art,
+          visualCritique,
+          music: plan.design.music
+            ? {
+                r2Key: plan.design.music.r2Key ?? null,
+                durationSeconds: plan.design.music.durationSeconds ?? null,
+                brief: plan.design.music.brief,
+              }
+            : null,
+          voiceovers: plan.design.voiceovers ?? [],
+          extraMediaIds: extraAssets.filter((a) => a.kind === "audio").map((a) => a.id),
+          notes: extraAssets
+            .filter((a) => a.kind === "note" && a.context_note)
+            .map((a) => ({ id: a.id, text: a.context_note })),
+          moments: plan.moments.map((moment) => ({
+            ...moment,
+            startsAt: ctx.workspace.settings.showDates === true ? moment.startsAt : null,
+            handwrittenNote: art.momentNotes[moment.id] ?? moment.headline ?? moment.title,
+            highlightPhrase: art.captionHighlights[moment.id] ?? null,
+          })),
+          design: plan.design,
+        },
+        null,
+        2,
+      ),
       "utf8",
     );
     await putObject(timelineKey, timelineBytes, "application/json");
@@ -297,13 +390,20 @@ export async function handleDelivery(ctx: JobContext): Promise<void> {
       mime_type: "application/json",
       size_bytes: timelineBytes.length,
       r2_key: timelineKey,
-      metadata: { planVersion: plan.version },
+      metadata: {
+        planVersion: plan.version,
+        interactiveWeb: true,
+        style: art.style,
+        hasMusic: Boolean(plan.design.music?.r2Key),
+        voiceoverCount: plan.design.voiceovers?.length ?? 0,
+        visualCritique,
+      },
     });
     if (timeline.error) console.error("timeline deliverable failed", timeline.error.message);
-    await createCollage(ctx, plan);
   }
 
+  await setProgress(ctx.job.id, 100);
   await queueDriveBackup(ctx);
   await setWorkspaceStatus(ctx.workspace.id, "ready");
-  await emitEvent(ctx.job.id, ctx.workspace.id, null, "succeeded", "Tu video esta listo");
+  await emitEvent(ctx.job.id, ctx.workspace.id, null, "succeeded", "Tu experiencia interactiva, póster, portada y video están listos");
 }

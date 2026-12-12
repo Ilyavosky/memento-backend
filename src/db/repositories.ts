@@ -4,6 +4,7 @@ import type {
   AgentRunDoc,
   MediaAnalysisDoc,
   PlanMusic,
+  PlanVoiceover,
   RenderManifestDoc,
   StoryPlanDoc,
 } from "./mongo-types.js";
@@ -80,6 +81,11 @@ export const storyPlans = {
   async setMusic(workspaceId: string, version: number, music: PlanMusic): Promise<void> {
     const docs = await collection<StoryPlanDoc>("story_plans");
     await docs.updateOne({ workspaceId, version }, { $set: { "design.music": music, updatedAt: new Date() } });
+  },
+
+  async setVoiceovers(workspaceId: string, version: number, voiceovers: PlanVoiceover[]): Promise<void> {
+    const docs = await collection<StoryPlanDoc>("story_plans");
+    await docs.updateOne({ workspaceId, version }, { $set: { "design.voiceovers": voiceovers, updatedAt: new Date() } });
   },
 
   async approve(workspaceId: string, version: number, userId: string): Promise<boolean> {

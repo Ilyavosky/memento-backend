@@ -1,3 +1,4 @@
+import { runArtDirector } from "../../agents/art-director/art-director.js";
 import { fallbackBrief, runComposer } from "../../agents/composer/composer.js";
 import { runDesigner } from "../../agents/designer/designer.js";
 import { runNarrator, toPlanMoments } from "../../agents/narrator/narrator.js";
@@ -68,6 +69,13 @@ export async function handleStoryboard(ctx: JobContext): Promise<void> {
   }
 
   if (!finalPlan) throw new Error(`La historia no paso la revision: ${lastErrors.slice(0, 3).join(" | ")}`);
+
+  const artDirection = await runArtDirector(ctx, {
+    title: finalPlan.title,
+    moments: finalPlan.moments,
+    analyses,
+  });
+  finalPlan.design = { ...finalPlan.design, artDirection };
 
   const version = await storyPlans.nextVersion(ctx.workspace.id);
   const now = new Date();
