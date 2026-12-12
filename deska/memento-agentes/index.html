@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Memento Agentes</title>
+  <script src="/__deska/sdk.js"></script>
+  <style>
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: var(--deska-bg); color: var(--deska-text);
+      font: 14px var(--deska-font-ui);
+      display: flex; flex-direction: column;
+    }
+    header { padding: 16px 20px 8px; }
+    h1 { margin: 0; font-size: 24px; }
+    .sub { color: var(--deska-muted); margin: 4px 0 0; }
+    .bar {
+      display: flex; gap: 8px; flex-wrap: wrap; align-items: center;
+      padding: 10px 20px; border-bottom: 1px solid var(--deska-border);
+    }
+    button, .filebtn {
+      border: 1px solid var(--deska-border); border-radius: 8px;
+      background: var(--deska-surface); color: var(--deska-text);
+      padding: 7px 12px; cursor: pointer; font: inherit;
+    }
+    button:hover, .filebtn:hover { border-color: var(--deska-accent); }
+    input[type="text"] {
+      flex: 1; min-width: 180px; padding: 8px 10px;
+      border: 1px solid var(--deska-border); border-radius: 8px;
+      background: var(--deska-surface); color: var(--deska-text); font: inherit;
+    }
+    main { flex: 1; overflow: auto; padding: 16px 20px 24px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; }
+    .card {
+      background: var(--deska-surface); border: 1px solid var(--deska-border);
+      border-radius: 12px; overflow: hidden;
+    }
+    .card img { width: 100%; height: 160px; object-fit: cover; display: block; }
+    .card p { margin: 0; padding: 10px 12px; }
+    .note { padding: 14px; font-size: 15px; line-height: 1.45; }
+    .empty { color: var(--deska-muted); padding: 32px 0; text-align: center; }
+    #status { color: var(--deska-muted); font-size: 12px; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1 id="title">Nuestro recuerdo</h1>
+    <p class="sub">Pide a tu agente de Deska que agregue fotos y anécdotas, o agrégalas tú.</p>
+  </header>
+  <div class="bar">
+    <label class="filebtn">Agregar foto<input id="photo" type="file" accept="image/*" hidden></label>
+    <input id="anecdote" type="text" maxlength="1000" placeholder="Escribe una anécdota y pulsa Enter">
+    <button id="collage" type="button">Guardar collage</button>
+    <span id="status"></span>
+  </div>
+  <main><div id="board" class="grid"></div><p id="empty" class="empty">Todavía no hay recuerdos. Tu agente puede agregar el primero.</p></main>
+
+  <script type="module">
+    const KEY = 'board-v1';
+    const boardEl = document.getElementById('board');
+    const emptyEl = document.getElementById('empty');
+    const titleEl = document.getElementById('title');
+    const statusEl = document.getElementById('status');
+    const urls = new Map();
+
+    const empty = () => ({ title: 'Nuestro recuerdo', items: [], revision: 0 });
+    async function read() { return (await deska.storage.get(KEY)) ?? empty(); }
+    async function write(board) {
+      board.revision += 1;
+      await deska.storage.set(KEY, board);
+      if (deska.place !== 'connector') await render(board);
+      return board;
+    }
+
+    async function render(board) {
+      titleEl.textContent = board.title;
+      emptyEl.hidden = board.items.length > 0;
+      boardEl.replaceChildren();
+      for (const item of board.items) {
+        const card = document.createElement('article');
+        card.className = 'card';
+        if (item.type === 'photo') {
+          const img = document.createElement('img');
+          img.alt = item.caption || 'Foto del recuerdo';
+          if (!urls.has(item.fileId)) {
+            const blob = await deska.files.get(item.fileId);
+            if (blob) urls.set(item.fileId, URL.createObjectURL(blob));
+          }
+          img.src = urls.get(item.fileId) || '';
+          card.append(img);
+          if (item.caption) {
+            const p = document.createElement('p');
+            p.textContent = item.caption;
+            card.append(p);
+          }
+        } else {
+          const p = document.createElement('p');
+          p.className = 'note';
+          p.textContent = item.text;
+          card.append(p);
+        }
+        boardEl.append(card);
+      }
+      const photos = board.items.filter((i) => i.type === 'photo').length;
+      statusEl.textContent = photos + ' fotos · ' + (board.items.length - photos) + ' anécdotas';
+    }
+
+    async function addPhoto(blob, caption) {
+      const kept = await deska.files.put(blob);
+      const board = await read();
+      board.items.push({ type: 'photo', fileId: kept.id, caption: caption || '', createdAt: Date.now() });
+      return write(board);
+    }
+    async function addAnecdote(text) {
+      const board = await read();
+      board.items.push({ type: 'note', text, createdAt: Date.now() });
+      return write(board);
+    }
+
+    // Acciones MCP: escucha antes de ready(), la página puede abrirse oculta para responder.
+    deska.on('agent.action', async ({ callId, action, input }) => {
+      try {
+        if (action === 'read_memories') {
+          const board = await read();
+          await deska.agent.respond(callId, {
+            title: board.title,
+            anecdotes: board.items.filter((i) => i.type === 'note').map((i) => i.text).slice(-100),
+            photoCount: board.items.filter((i) => i.type === 'photo').length,
+          });
+          return;
+        }
+        let board;
+        if (action === 'add_photo') board = await addPhoto(input.image, input.caption);
+        else if (action === 'add_anecdote') board = await addAnecdote(input.text);
+        else if (action === 'set_title') { board = await read(); board.title = input.title; board = await write(board); }
+        else { await deska.agent.respond(callId, { ok: false, error: 'invalid' }); return; }
+        await deska.agent.respond(callId, { ok: true, revision: String(board.revision) });
+      } catch (err) {
+        console.warn(action, err);
+        await deska.agent.respond(callId, { ok: false, error: 'failed' }).catch(() => {});
+      }
+    });
+
+    document.getElementById('photo').addEventListener('change', async (event) => {
+      const file = event.target.files[0];
+      if (file) await addPhoto(file, '');
+      event.target.value = '';
+    });
+    document.getElementById('anecdote').addEventListener('keydown', async (event) => {
+      if (event.key !== 'Enter') return;
+      const text = event.target.value.trim();
+      if (!text) return;
+      event.target.value = '';
+      await addAnecdote(text);
+    });
+
+    document.getElementById('collage').addEventListener('click', async () => {
+      const board = await read();
+      const photos = board.items.filter((i) => i.type === 'photo').slice(0, 12);
+      if (!photos.length) { statusEl.textContent = 'Agrega al menos una foto para el collage.'; return; }
+      const cols = Math.ceil(Math.sqrt(photos.length));
+      const rows = Math.ceil(photos.length / cols);
+      const cell = 480;
+      const canvas = document.createElement('canvas');
+      canvas.width = cols * cell;
+      canvas.height = rows * cell + 110;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#fff8ec'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#2b1608'; ctx.font = '700 44px sans-serif';
+      ctx.fillText(board.title, 36, 68);
+      for (let i = 0; i < photos.length; i++) {
+        const blob = await deska.files.get(photos[i].fileId);
+        if (!blob) continue;
+        const bitmap = await createImageBitmap(blob);
+        const x = (i % cols) * cell, y = 110 + Math.floor(i / cols) * cell;
+        const scale = Math.max(cell / bitmap.width, cell / bitmap.height);
+        const w = bitmap.width * scale, h = bitmap.height * scale;
+        ctx.save(); ctx.beginPath(); ctx.rect(x, y, cell, cell); ctx.clip();
+        ctx.drawImage(bitmap, x + (cell - w) / 2, y + (cell - h) / 2, w, h);
+        ctx.restore();
+      }
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+      await deska.files.save(blob, 'memento-collage.png');
+    });
+
+    deska.on('storage', async ({ key }) => { if (key === KEY) await render(await read()); });
+
+    await deska.ready();
+    if (deska.place !== 'connector') await render(await read());
+  </script>
+</body>
+</html>
